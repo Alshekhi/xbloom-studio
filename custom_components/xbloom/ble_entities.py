@@ -44,7 +44,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from xbloom import spec
-from xbloom.ble import NOTIFY_BREW_RESUMED, NOTIFY_MACHINE_INFO, NOTIFY_MACHINE_RESUMED
+from xbloom.ble import (
+    NOTIFY_BREW_RESUMED,
+    NOTIFY_MACHINE_INFO,
+    NOTIFY_MACHINE_RESUMED,
+    NOTIFY_WATER_VOLUME,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,6 +108,34 @@ def held_session(entry):
     return listener
 
 
+class FirstPourFromWater:
+    """The first pour of a brew Home Assistant runs, told by the water.
+
+    The machine counts the water it pours from the first pour on, so water
+    poured before any pour frame is the first pour under way. That frame can
+    be lost on a poor link, and then everything that follows the pours waited
+    for the second. One per brew; every frame of it passes through `frames`.
+    """
+
+    def __init__(self) -> None:
+        self._heard = False
+        self._told = False
+
+    def frames(self, decoded: dict) -> list[dict]:
+        """The frames to pass on for this one."""
+        cmd = decoded.get("cmd")
+        if cmd == CMD_BLOOM:
+            if decoded.get("pour_index") == 0 and self._told:
+                # Already passed on from the water: a second would start the
+                # first pour over and announce it again.
+                return []
+            self._heard = True
+        elif cmd == NOTIFY_WATER_VOLUME and (decoded.get("water_ml") or 0) > 0 and not self._heard:
+            self._heard = self._told = True
+            return [{"cmd": CMD_BLOOM, "pour_index": 0}, decoded]
+        return [decoded]
+
+
 class SessionBrew:
     """A recipe brew carried by the held Connect session.
 
@@ -131,9 +164,12 @@ class SessionBrew:
         self._unsub = async_dispatcher_connect(
             self._hass, signal_event(self._entry_id), self._on_frame
         )
+        # The session passes the brew's frames on through it while it runs.
+        self._session.frame_filter = FirstPourFromWater().frames
         return self
 
     async def __aexit__(self, *_exc) -> bool:
+        self._session.frame_filter = None
         if self._unsub is not None:
             self._unsub()
             self._unsub = None

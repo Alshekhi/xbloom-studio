@@ -1007,6 +1007,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CMD_GRINDER_START,
             CMD_GRINDER_STOP,
             CMD_MACHINE_ACTIVITY,
+            FirstPourFromWater,
             signal_brew_lifecycle,
             signal_event,
             signal_water,
@@ -1232,12 +1233,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 elif _water_key(state) != water_sent["state"]:
                     _send_water(None, {}, state)
 
+        pours = FirstPourFromWater()
+
         async def _on_event(decoded: dict) -> None:
             # A link of the brew's own: nothing else passes its frames on.
-            try:
-                await _observe(decoded)
-            finally:
-                async_dispatcher_send(hass, signal_event(entry.entry_id), decoded)
+            for frame in pours.frames(decoded):
+                try:
+                    await _observe(frame)
+                finally:
+                    async_dispatcher_send(hass, signal_event(entry.entry_id), frame)
 
         if adopted is not None:
             # The press that started it has already been heard, before this

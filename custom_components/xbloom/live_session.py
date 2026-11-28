@@ -222,6 +222,9 @@ class LiveSessionListener(XBloomModeListener):
         self._last_module: str | None = None
         # Collapse any duplicate tare frame within this window.
         self._last_tare: float = 0.0
+        # Set by a brew running over this session (ble_entities.SessionBrew):
+        # what its frames are passed on as.
+        self.frame_filter: Callable[[dict], list[dict]] | None = None
         super().__init__(
             ble_device_resolver=ble_device_resolver,
             mode_name="connect",
@@ -243,7 +246,9 @@ class LiveSessionListener(XBloomModeListener):
             return
         from homeassistant.helpers.dispatcher import async_dispatcher_send
         from .ble_entities import signal_event
-        async_dispatcher_send(self.hass, signal_event(self._entry_id), decoded)
+        frames = self.frame_filter(decoded) if self.frame_filter else [decoded]
+        for frame in frames:
+            async_dispatcher_send(self.hass, signal_event(self._entry_id), frame)
 
     def _fire_lifecycle(self, phase: str, payload: dict) -> None:
         """Bridge the listener's lifecycle transitions onto the HA event bus as
