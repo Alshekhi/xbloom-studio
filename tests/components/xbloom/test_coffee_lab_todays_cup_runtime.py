@@ -232,6 +232,64 @@ async def test_a_brew_offers_the_best_cup_again_and_forgets_the_one_moved_to():
     assert (again.pick.bag_id, again.pick.recipe) == best
 
 
+async def test_a_reset_that_could_not_read_the_store_is_carried_to_the_next_refresh():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await lab.store.async_add_bean(name="Valley Lot", status="open", tracked=True,
+                                   remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await cup.async_refresh()
+    best = (cup.pick.bag_id, cup.pick.recipe)
+    await cup.async_another()
+    read = lab.store.async_list_beans
+    lab.store.async_list_beans = AsyncMock(side_effect=HomeAssistantError("down"))
+    await cup.async_refresh(reset=True)
+    lab.store.async_list_beans = read
+    await cup.async_refresh()
+    assert (cup.pick.bag_id, cup.pick.recipe) == best
+    assert lab.todays_cup_kept.get("chosen") is None
+
+
+async def test_a_reset_whose_forgetting_fails_is_carried_to_the_next_refresh():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await lab.store.async_add_bean(name="Valley Lot", status="open", tracked=True,
+                                   remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await cup.async_refresh()
+    best = (cup.pick.bag_id, cup.pick.recipe)
+    await cup.async_another()
+    keep = lab.async_keep_todays_cup
+    lab.async_keep_todays_cup = AsyncMock(side_effect=HomeAssistantError("down"))
+    with pytest.raises(HomeAssistantError):
+        await cup.async_refresh(reset=True)
+    lab.async_keep_todays_cup = keep
+    await cup.async_refresh()
+    assert (cup.pick.bag_id, cup.pick.recipe) == best
+    assert lab.todays_cup_kept.get("chosen") is None
+
+
+async def test_suggest_another_with_one_cup_on_offer_changes_nothing():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await cup.async_refresh()
+    assert len(cup.picks) == 1
+    await cup.async_another()
+    assert not (lab._state.get("todays_cup_skips") or {})
+    assert lab.todays_cup_kept.get("chosen") is None
+
+
+async def test_suggest_another_tells_the_card_even_when_keeping_the_cup_fails():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await lab.store.async_add_bean(name="Valley Lot", status="open", tracked=True,
+                                   remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await cup.async_refresh()
+    cup._changed = MagicMock()
+    lab.async_keep_todays_cup = AsyncMock(side_effect=HomeAssistantError("down"))
+    with pytest.raises(HomeAssistantError):
+        await cup.async_another()
+    cup._changed.assert_called_once()
+
+
 def test_routine_refreshes_wait_their_turn_and_real_events_do_not():
     from custom_components.xbloom.coffee_lab import todays_cup_runtime as rt
     wait = rt.refresh_delay

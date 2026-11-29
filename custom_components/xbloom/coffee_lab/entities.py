@@ -868,7 +868,7 @@ class TodaysCupSensor(CoffeeLabEntity, SensorEntity):
 
     async def async_read(self) -> None:
         """The bag while the card is due; empty otherwise. The pick stays in the
-        attributes either way, for an agent asked for another cup."""
+        attributes either way."""
         cup = getattr(self.lab, "todays_cup", None)
         pick = cup.pick if cup is not None else None
         is_due = bool(cup is not None and cup.due())

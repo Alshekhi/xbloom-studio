@@ -90,6 +90,9 @@ class TodaysCup:
         # Whether the refresh waiting was asked for by a brew, the drink or
         # the day: it starts again from the best cup.
         self._reset = False
+        # A reset whose refresh ended before it could be applied (the store
+        # unreachable, a brew started): the next refresh applies it.
+        self._reset_owed = False
 
     @callback
     def schedule(self, *_: Any) -> None:
@@ -181,8 +184,12 @@ class TodaysCup:
         """
         if self.busy():
             self.waiting = True
+            self._reset_owed = self._reset_owed or reset
             return
         async with self._refreshing:
+            # Under the lock: a refresh that just failed may have left one owed.
+            # Owed until applied, so a return or a raise below keeps it.
+            reset = self._reset_owed = reset or self._reset_owed
             self.waiting = False
             now = dt_util.now()
             try:
@@ -232,6 +239,7 @@ class TodaysCup:
             self.picks = [self._fit_dose(p, dose, left=left.get(p.bag_id)) for p in picks]
             self.index = next((i for i, p in enumerate(self.picks) if chosen is not None
                                and (p.bag_id, p.recipe) == chosen), 0)
+            self._reset_owed = False
             self._last_refresh = time.monotonic()
             self._changed()
 
@@ -276,14 +284,16 @@ class TodaysCup:
 
     async def async_another(self) -> None:
         """The next cup on offer; the one passed over is counted for later."""
-        if not self.picks:
+        if len(self.picks) < 2:
             return
         await self.lab.async_count_skip(self.pick.bag_id, self.pick.recipe)
         self.index = (self.index + 1) % len(self.picks)
-        await self.lab.async_keep_todays_cup(chosen={
-            "day": dt_util.now().date().isoformat(),
-            "bag_id": self.pick.bag_id, "recipe": self.pick.recipe})
-        self._changed()
+        try:
+            await self.lab.async_keep_todays_cup(chosen={
+                "day": dt_util.now().date().isoformat(),
+                "bag_id": self.pick.bag_id, "recipe": self.pick.recipe})
+        finally:
+            self._changed()
 
     async def async_hide(self) -> None:
         """Hide the card for the rest of the day: another cup is chosen by hand."""
