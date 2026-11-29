@@ -50,7 +50,8 @@ def test_it_shows_only_when_idle_with_nothing_picked_and_a_cup_to_offer():
     assert CUP in conditions and "select.xbloom_studio_recipe" in conditions
     assert "sensor.xbloom_studio_brew_status" in conditions
     entities = {c.get("entity") for c in _cards(section)}
-    assert {"button.xbloom_studio_use_todays_cup", "button.xbloom_studio_another_cup"} <= entities
+    assert {"button.xbloom_studio_use_todays_cup", "button.xbloom_studio_suggest_another",
+            "button.xbloom_studio_another_cup"} <= entities
 
 
 def test_the_section_has_a_real_heading():

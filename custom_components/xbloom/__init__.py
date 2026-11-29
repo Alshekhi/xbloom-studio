@@ -587,7 +587,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         entry.async_on_unload(async_track_state_change_event(hass, [BREW_STATUS], _brew_status))
         entry.async_on_unload(async_track_time_change(hass, cup.schedule_now, hour=0, minute=0, second=5))
         entry.async_on_unload(cup.stop)
-        cup.schedule_now()
+        # At once, keeping a cup chosen with Suggest another before a restart.
+        cup.schedule_start()
         entry.async_on_unload(async_count_completed_brews(hass, lab))
         # Brews that could not reach the store wait in Home Assistant and are
         # retried here, at startup and every few minutes (coffee_lab/pending.py).

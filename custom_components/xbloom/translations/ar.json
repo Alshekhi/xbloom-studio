@@ -1017,6 +1017,9 @@
       "coffee_lab_another_cup": {
         "name": "كوب آخر"
       },
+      "coffee_lab_suggest_another": {
+        "name": "اقترح غيره"
+      },
       "coffee_lab_finish_asked": {
         "name": "إنهاء الكيس"
       },

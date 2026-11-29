@@ -102,17 +102,23 @@ class TodaysCup:
         self._schedule(force=True)
 
     @callback
-    def _schedule(self, force: bool) -> None:
+    def schedule_start(self) -> None:
+        """Refresh at once at startup, keeping the cup chosen before it."""
+        self._schedule(force=True, reset=False)
+
+    @callback
+    def _schedule(self, force: bool, reset: bool | None = None) -> None:
+        reset = force if reset is None else reset
         now = time.monotonic()
         due_at = now + refresh_delay(self._last_refresh, now, force)
         # A sooner refresh already waiting stays: a routine change never
         # pushes back the one after a brew.
         if self._pending is not None and self._due is not None and self._due <= due_at:
-            self._reset = self._reset or force
+            self._reset = self._reset or reset
             return
         if self._pending is not None:
             self._pending()
-        self._due, self._reset = due_at, self._reset or force
+        self._due, self._reset = due_at, self._reset or reset
         self._pending = async_call_later(self.hass, due_at - now, self._run)
 
     async def _run(self, _now: Any) -> None:
@@ -129,8 +135,12 @@ class TodaysCup:
             self._pending = None
 
     def due(self) -> bool:
-        """Whether the card is offered now: once a day, from the usual time."""
-        return self.pick is not None and due(self._brews, dt_util.now(), self._last_coffee)
+        """Whether the card is offered now: once a day, from the usual time,
+        unless Another cup hid it for the day."""
+        now = dt_util.now()
+        if self.lab.todays_cup_kept.get("hidden_on") == now.date().isoformat():
+            return False
+        return self.pick is not None and due(self._brews, now, self._last_coffee)
 
     @callback
     def brew_recorded(self, brew: Any) -> None:
@@ -165,9 +175,9 @@ class TodaysCup:
     async def async_refresh(self, reset: bool = False) -> None:
         """Work today's cup out again.
 
-        A cup chosen with Another is kept while it is still on offer, unless
-        `reset`: after a brew, a change of drink or a new day the best cup is
-        offered again.
+        A cup moved to with Suggest another is kept while it is still on
+        offer, across a restart too, unless `reset`: after a brew, a change of
+        drink or a new day the best cup is offered again.
         """
         if self.busy():
             self.waiting = True
@@ -215,11 +225,13 @@ class TodaysCup:
             # Kept for when the card is due: it changes with the clock, not the store.
             self._brews = brews
             self._last_coffee = None
-            chosen = self.pick if self.index > 0 and not reset else None
+            chosen = None if reset else self._chosen(now)
+            if reset and self.lab.todays_cup_kept.get("chosen"):
+                await self.lab.async_keep_todays_cup(chosen=None)
             left = {b.id: b.remaining_g for b in beans}
             self.picks = [self._fit_dose(p, dose, left=left.get(p.bag_id)) for p in picks]
             self.index = next((i for i, p in enumerate(self.picks) if chosen is not None
-                               and (p.bag_id, p.recipe) == (chosen.bag_id, chosen.recipe)), 0)
+                               and (p.bag_id, p.recipe) == chosen), 0)
             self._last_refresh = time.monotonic()
             self._changed()
 
@@ -252,12 +264,30 @@ class TodaysCup:
             return self._fit_dose(usual, dose)
         return replace(pick, dose_g=float(value))
 
+    def _chosen(self, now: datetime) -> tuple[str, str | None] | None:
+        """The cup moved to with Suggest another today: held, or kept from
+        before a restart."""
+        if self.index > 0 and self.pick is not None:
+            return self.pick.bag_id, self.pick.recipe
+        kept = self.lab.todays_cup_kept.get("chosen")
+        if kept and kept.get("day") == now.date().isoformat() and kept.get("bag_id"):
+            return kept["bag_id"], kept.get("recipe")
+        return None
+
     async def async_another(self) -> None:
         """The next cup on offer; the one passed over is counted for later."""
         if not self.picks:
             return
         await self.lab.async_count_skip(self.pick.bag_id, self.pick.recipe)
         self.index = (self.index + 1) % len(self.picks)
+        await self.lab.async_keep_todays_cup(chosen={
+            "day": dt_util.now().date().isoformat(),
+            "bag_id": self.pick.bag_id, "recipe": self.pick.recipe})
+        self._changed()
+
+    async def async_hide(self) -> None:
+        """Hide the card for the rest of the day: another cup is chosen by hand."""
+        await self.lab.async_keep_todays_cup(hidden_on=dt_util.now().date().isoformat())
         self._changed()
 
     def rest_of_bag_dose(self, bean: Bean | None) -> float | None:

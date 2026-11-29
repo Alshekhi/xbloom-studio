@@ -42,6 +42,18 @@ views:
         target:
           entity_id: button.xbloom_studio_use_todays_cup
     - type: tile
+      entity: button.xbloom_studio_suggest_another
+      name:
+        type: entity
+      icon_tap_action:
+        action: none
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.xbloom_studio_suggest_another
+    - type: tile
       entity: button.xbloom_studio_another_cup
       name:
         type: entity

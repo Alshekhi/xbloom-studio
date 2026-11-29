@@ -918,14 +918,26 @@ class ByHandButton(_TodaysCupButton):
 
 
 class AnotherCupButton(_TodaysCupButton):
+    """Another cup, chosen by hand: the card is hidden for the rest of the day."""
+
+    _attr_icon = "mdi:eye-off-outline"
+
+    def __init__(self, lab: CoffeeLab) -> None:
+        super().__init__(lab, "another_cup")
+        self.entity_id = "button.xbloom_studio_another_cup"
+
+    async def async_press(self) -> None:
+        await self._cup().async_hide()
+
+
+class SuggestAnotherButton(_TodaysCupButton):
     """The next cup on offer."""
 
     _attr_icon = "mdi:swap-horizontal"
 
     def __init__(self, lab: CoffeeLab) -> None:
-        super().__init__(lab, "another_cup")
-        # Named here: "Today's" would otherwise give "today_s".
-        self.entity_id = "button.xbloom_studio_another_cup"
+        super().__init__(lab, "suggest_another")
+        self.entity_id = "button.xbloom_studio_suggest_another"
 
     async def async_press(self) -> None:
         await self._cup().async_another()
@@ -1025,7 +1037,8 @@ def entities_for(lab: CoffeeLab | None, platform: str) -> list[Entity]:
         ],
         "number": [ManualDoseNumber, OpenLimitNumber, RestDaysNumber, FadeDaysNumber, ChosenBagGramsNumber],
         "button": [
-            RecordManualBrewButton, UseTodaysCupButton, AnotherCupButton, FinishAskedButton, KeepAskedButton,
+            RecordManualBrewButton, UseTodaysCupButton, AnotherCupButton, SuggestAnotherButton,
+            FinishAskedButton, KeepAskedButton,
             UseRestOfBagButton, ByHandButton,
             FinishChosenButton,
         ],

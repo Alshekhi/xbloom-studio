@@ -135,7 +135,7 @@ async def test_a_failed_read_keeps_the_last_pick():
 
 async def test_the_sensor_and_buttons_follow_the_pick():
     from custom_components.xbloom.coffee_lab.entities import (
-        AnotherCupButton, TodaysCupSensor, UseTodaysCupButton,
+        AnotherCupButton, SuggestAnotherButton, TodaysCupSensor, UseTodaysCupButton,
     )
     home = _Home()
     cup, lab, bag, _ = await _cup(home)
@@ -152,16 +152,20 @@ async def test_the_sensor_and_buttons_follow_the_pick():
     await UseTodaysCupButton(lab).async_press()
     assert ("recipe", "Daily") in home.calls
     cup.async_another = AsyncMock()
-    await AnotherCupButton(lab).async_press()
+    await SuggestAnotherButton(lab).async_press()
     cup.async_another.assert_awaited_once()
+    cup.async_hide = AsyncMock()
+    await AnotherCupButton(lab).async_press()
+    cup.async_hide.assert_awaited_once()
 
 
 async def test_the_entities_have_ids_the_dashboard_can_name():
     from custom_components.xbloom.coffee_lab.entities import (
-        AnotherCupButton, TodaysCupSensor, UseTodaysCupButton,
+        AnotherCupButton, SuggestAnotherButton, TodaysCupSensor, UseTodaysCupButton,
     )
     home = _Home()
     cup, lab, *_ = await _cup(home)
+    assert SuggestAnotherButton(lab).entity_id == "button.xbloom_studio_suggest_another"
     assert TodaysCupSensor(lab).entity_id == "sensor.xbloom_studio_todays_cup"
     assert UseTodaysCupButton(lab).entity_id == "button.xbloom_studio_use_todays_cup"
     assert AnotherCupButton(lab).entity_id == "button.xbloom_studio_another_cup"
@@ -177,6 +181,55 @@ async def test_a_cup_chosen_with_another_stays_through_a_refresh():
     chosen = cup.pick
     await cup.async_refresh()
     assert (cup.pick.bag_id, cup.pick.recipe) == (chosen.bag_id, chosen.recipe)
+
+
+async def test_another_cup_hides_the_card_for_the_rest_of_the_day_and_through_a_restart():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await cup.async_refresh()
+    assert cup.due()
+    await cup.async_hide()
+    assert not cup.due() and cup.pick is not None
+    again = TodaysCup(home.hass, lab, cup.browser, lambda: LIBRARY)
+    await again.async_refresh()
+    assert not again.due()
+
+
+async def test_a_card_hidden_on_an_earlier_day_shows_again():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await cup.async_refresh()
+    await lab.async_keep_todays_cup(hidden_on=YESTERDAY[:10])
+    assert cup.due()
+
+
+async def test_the_cup_moved_to_stays_on_offer_through_a_restart():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await lab.store.async_add_bean(name="Valley Lot", status="open", tracked=True,
+                                   remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await cup.async_refresh()
+    await cup.async_another()
+    chosen = (cup.pick.bag_id, cup.pick.recipe)
+    again = TodaysCup(home.hass, lab, cup.browser, lambda: LIBRARY)
+    await again.async_refresh()
+    assert (again.pick.bag_id, again.pick.recipe) == chosen
+
+
+async def test_a_brew_offers_the_best_cup_again_and_forgets_the_one_moved_to():
+    home = _Home()
+    cup, lab, *_ = await _cup(home)
+    await lab.store.async_add_bean(name="Valley Lot", status="open", tracked=True,
+                                   remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await cup.async_refresh()
+    best = (cup.pick.bag_id, cup.pick.recipe)
+    await cup.async_another()
+    await cup.async_refresh(reset=True)
+    assert (cup.pick.bag_id, cup.pick.recipe) == best
+    assert lab.todays_cup_kept.get("chosen") is None
+    again = TodaysCup(home.hass, lab, cup.browser, lambda: LIBRARY)
+    await again.async_refresh()
+    assert (again.pick.bag_id, again.pick.recipe) == best
 
 
 def test_routine_refreshes_wait_their_turn_and_real_events_do_not():

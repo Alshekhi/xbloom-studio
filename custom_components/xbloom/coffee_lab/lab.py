@@ -814,6 +814,17 @@ class CoffeeLab:
         await self._async_set_state(quiet=True, todays_cup_skips=skips)
 
     @property
+    def todays_cup_kept(self) -> dict[str, Any]:
+        """What today's cup keeps across a restart: the day its card was hidden
+        (`hidden_on`) and the cup moved to with Suggest another (`chosen`)."""
+        return dict(self._state.get("todays_cup_kept") or {})
+
+    async def async_keep_todays_cup(self, **values: Any) -> None:
+        # Quiet: today's cup tells its own entities, and must not be worked
+        # out again because of it.
+        await self._async_set_state(quiet=True, todays_cup_kept={**self.todays_cup_kept, **values})
+
+    @property
     def opening(self) -> Opening:
         """How many bags may be open, how long one rests, when an open one fades."""
         return Opening(**{**asdict(Opening()), **(self._state.get("opening") or {})})

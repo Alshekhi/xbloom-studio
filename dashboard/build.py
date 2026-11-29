@@ -406,6 +406,7 @@ def brew_view(t: dict) -> dict:
             heading(t["h_todays_cup"]),
             {"type": "markdown", "content": todays_cup_card(t)},
             press(f"button.{E}_use_todays_cup"),
+            press(f"button.{E}_suggest_another"),
             press(f"button.{E}_another_cup"),
             press(f"button.{E}_by_hand"),
         ], "visibility": [
