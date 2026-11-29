@@ -5,16 +5,18 @@ from the brew history the integration keeps: what this recipe does for this
 coffee and what to taste for (the bloom), and what changed since last time,
 what to check because of it and a pattern in the history (the closing line).
 Facts and the big story stay built-in and are never sent. The closing line
-ends on the built-in teaser.
+ends on the built-in teaser. Nothing an agent wrote before is sent back: each
+cup's texts keep to an angle the integration chose (`angles.py`).
 """
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 
 from ..coffee_lab.actions import DESCRIPTIVE, ORIGIN
+from .angles import ANGLES
 from .compose import BrewTexts
-from .memory import StoryMemory
 from .plan import Slot
 
 TASK_NAME = "xbloom brew story"
@@ -29,18 +31,26 @@ _LANGUAGE_NAMES = {"en": "English", "ar": "Modern Standard Arabic"}
 
 _THIS_CUP = ("What this recipe does for this coffee (its temperatures, pours and ratio "
              "against the coffee's origin, process and the roaster's notes) and what to "
-             "smell or taste for now and as it cools.")
+             "smell and taste now and as it cools.")
 _COACH = ("What changed since the last brew of this recipe with this bag and what to check "
           "in the cup because of it, given that brew's verdict, tasting and planned change; "
           "then one pattern from the rated history, only if a real one exists. When nothing "
           "changed, never say so: start with what to check.")
-_COACH_UNRATED = ("This recipe with this bag has no verdict yet: say what changed since the "
-                  "last brew of it, if anything, and what to notice in this cup so the verdict "
-                  "means something; then one pattern from the rated history, only if a real "
-                  "one exists. When nothing changed, never say so.")
+# Nothing about the missing verdict: told it, the agent tells the drinker.
+_COACH_UNRATED = ("Say what changed since the last brew of this recipe with this bag, if "
+                  "anything, and what to notice in this cup; then one pattern from the rated "
+                  "history, only if a real one exists. Never mention a verdict, a rating or "
+                  "what the record lacks. When nothing changed, never say so.")
 _COACH_FIRST = ("There is no earlier brew of this recipe with this bag: say what to check in "
                 "this cup, given the coffee and the recipe; then one pattern from the rated "
                 "history, only if a real one exists.")
+# The closing line of a cup with an angle: what to check about it, and an
+# earlier cup only where it bears on that. Asked for more (a change, a check
+# and a pattern across coffees at once), agents got the facts wrong.
+_CLOSING = ("What to check in this cup about the subject below, in one or two sentences. "
+            "Mention the last brew of this recipe with this bag only when a setting changed "
+            "since it, or when its tasting or planned change bears on the subject. Mention no "
+            "other coffee and no other brew.")
 _COACH_NO_BAG = ("No bag, so no comparison: one pattern from the rated history, only if a real "
                  "one exists; otherwise one thing to notice in this cup.")
 
@@ -56,7 +66,9 @@ and claim nothing about this coffee beyond its fields below. The screen
 already shows each pour's volume, temperature and pattern: do not repeat those
 numbers, say what they do.
 Give the roaster's notes no order, timing or strength they do not state.
-When the data does not support something, leave it out.
+When the data does not support something, leave it out. Never present one fact
+as the cause of another, or a past cup as a prediction for this one, unless the
+data shows it.
 {words}"""
 
 # Why a cup has something to notice (stories/focus.py), for the agent's sentence.
@@ -100,15 +112,18 @@ def _brews(brews: list[dict[str, Any]], keys: tuple[str, ...]) -> str:
 
 def build_request(
     texts: BrewTexts, plan: list[dict] | None, recipe: str | None, settings: dict[str, Any],
-    bag: dict | None, bag_brews: list[dict], rated: list[dict], memory: StoryMemory,
+    bag: dict | None, bag_brews: list[dict], rated: list[dict],
     language: str, *, words: dict[str, Any] | None = None,
     verdicts: dict[str, str] | None = None, focus: dict[str, Any] | None = None,
+    angle: str | None = None, today: date | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The instructions and the structure of one brew's request.
 
     `words` are the content's own for the cup and the coffee, `verdicts` the
-    names a person sees for each verdict, and `focus` the case this cup is in
-    (`focus.Focus.as_data`), when it has one.
+    names a person sees for each verdict, `focus` the case this cup is in
+    (`focus.Focus.as_data`), when it has one, and `angle` the one subject both
+    texts keep to (`angles.ANGLES`), when the cup has one. A cup with an angle
+    is told about itself and its own recipe and bag: no rated history is sent.
     """
     names = verdicts or {}
     bag_brews = [_named(b, names) for b in bag_brews]
@@ -119,18 +134,23 @@ def build_request(
              for p in plan or []]
     parts.append(f"This brew: recipe {json.dumps(recipe, ensure_ascii=False)}, settings "
                  f"{json.dumps(settings)}, pours {json.dumps(pours) if pours else 'not known'}.")
+    if today is not None:
+        # Without it, a brew earlier today read as this one.
+        parts.append(f"Today is {today.isoformat()}. This brew is the one being made now: it is "
+                     "in none of the brews listed below.")
     if bag:
         fields = {k: bag[k] for k in BAG_FIELDS if bag.get(k) not in (None, "")}
         parts.append("The coffee: " + json.dumps(fields, ensure_ascii=False))
         latest = bag_brews[:BAG_BREWS]
         parts.append(f"This bag's latest brews, newest first ({len(latest)}): "
                      + _brews(latest, ("recipe", "settings", "verdict", "tasting", "next_change")))
-        last = next((b for b in bag_brews if b.get("recipe") == recipe), None) if recipe else None
+        # Matched as angles.pair_key matches them: in any case.
+        same = [b for b in bag_brews if recipe and (b.get("recipe") or "").casefold() == recipe.casefold()]
+        last = same[0] if same else None
         if last is None:
             coach = _COACH_FIRST
             parts.append("This is the first brew of this recipe with this bag.")
         else:
-            same = [b for b in bag_brews if b.get("recipe") == recipe]
             coach = _COACH if any(b.get("verdict") for b in same) else _COACH_UNRATED
             parts.append(
                 "The last brew of this recipe with this bag: "
@@ -147,14 +167,12 @@ def build_request(
                 parts.append("Changed since the last brew of this recipe with this bag "
                              "(setting: before, now): "
                              + (json.dumps(changed) if changed else "no setting changed"))
-        told = memory.agent_told(bag.get("id"))
-        if told:
-            parts.append("Already told about this bag; do not repeat any of it:\n"
-                         + "\n".join(f"- {t}" for t in told))
     else:
         coach = _COACH_NO_BAG
         parts.append("There is no bag for this brew: say nothing about a particular coffee.")
-    if rated:
+    if angle is not None:
+        coach = _CLOSING
+    elif rated:
         parts.append("Rated history, newest first, for patterns (each verdict as the person "
                      "chose it): " + _brews(rated, ("bag", "country", "process", "recipe",
                                                      "settings", "verdict")))
@@ -164,7 +182,7 @@ def build_request(
     for slot in texts.stories:
         if slot.kind in AGENT_KINDS:
             structure[slot_key(slot)] = {
-                "description": _THIS_CUP if slot.kind == "bag" else coach,
+                "description": (_THIS_CUP if slot.kind == "bag" else coach) + _keep_to(angle),
                 "required": True, "selector": {"text": {}}}
     if focus is not None:
         why = _FOCUS_CASES.get(focus["case"], focus["case"])
@@ -177,6 +195,14 @@ def build_request(
                 + ". Name only the numbers given."),
             "required": True, "selector": {"text": {}}}
     return "\n\n".join(parts), structure
+
+
+def _keep_to(angle: str | None) -> str:
+    # Both texts of a cup keep to its one angle, so the next cup tells another.
+    if angle is None:
+        return ""
+    return (f" Keep to one subject, the same in every text of this cup: {ANGLES[angle]}. "
+            "Say nothing about any other.")
 
 
 def _named(brew: dict[str, Any], verdicts: dict[str, str]) -> dict[str, Any]:
@@ -192,7 +218,12 @@ def _words_rule(words: dict[str, Any] | None) -> str:
     rule = f'Call the cup "{words["cup"]}" and the coffee "{words["coffee"]}" every time'
     if words.get("avoid"):
         rule += ", never " + ", ".join(f'"{w}"' for w in words["avoid"])
-    return rule + "."
+    rule += "."
+    if words.get("writing"):
+        # The language's own rules of good writing, binding on every text.
+        rule += ("\n\nEvery text must follow each of these writing rules, without "
+                 "exception:\n" + "\n".join(f"- {w}" for w in words["writing"]))
+    return rule
 
 
 def parse_focus(data: dict[str, Any]) -> str | None:

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 from homeassistant.components.sensor import RestoreSensor
 
 from custom_components.xbloom.brew_stage import pour_plan
+from custom_components.xbloom.stories.angles import ANGLES
 from custom_components.xbloom.stories.content import Content
 from custom_components.xbloom.stories.entities import (
     XBloomBrewStoriesSelect, XBloomBrewStorySensor, XBloomStoryLanguageSelect)
@@ -293,7 +294,7 @@ async def test_the_request_is_sent_once_per_brew_and_names_the_agent():
     assert kwargs.get("return_response") is True and kwargs.get("blocking") is True
 
 
-async def test_the_request_carries_this_bags_brews_and_the_rated_history():
+async def test_a_cup_with_an_angle_is_told_its_own_bag_and_no_other():
     lab = await _lab()
     bag = await _bag(lab, status="open")
     other = await _bag(lab, name="Gedeb", status="open", country="Ethiopia")
@@ -305,9 +306,22 @@ async def test_the_request_carries_this_bags_brews_and_the_rated_history():
     await _started(runtime, bag.id)
     await runtime._agent_task
     instructions = runtime.hass.services.async_call.await_args.args[2]["instructions"]
-    assert "Morning" in instructions and "Gedeb" in instructions
+    assert "Morning" in instructions and "Gedeb" not in instructions
     # The verdict as the person chose it, never its code.
     assert '"Keep it like this"' in instructions and '"again"' not in instructions
+
+
+async def test_a_cup_without_a_bag_is_told_the_rated_history():
+    lab = await _lab()
+    bag = await _bag(lab, status="open")
+    await lab.async_consume(bean_id=bag.id, grams=15, run_id="a", recipe="Morning")
+    for brew in await lab.store.async_list_brews():
+        await lab.store.async_rate_brew(brew.id, rating=3)
+    runtime, _ = await _agent_runtime(lab)
+    await _started(runtime)
+    await runtime._agent_task
+    instructions = runtime.hass.services.async_call.await_args.args[2]["instructions"]
+    assert "Rated history" in instructions and "Morning" in instructions
 
 
 async def test_a_late_reply_shows_its_part_only_while_that_slot_runs():
@@ -375,7 +389,7 @@ async def test_an_agent_brew_records_built_in_facts_and_teaser_and_does_not_adva
     await runtime.async_on_stage("draining", 4)
     await runtime.async_on_stage("done", None)
     memory = runtime.memory
-    assert memory.agent_told(bag.id) == ["Agent cup.", "Agent coach."]
+    assert memory.angles(f"{bag.id}|r")["told"] == ["aroma"]
     assert memory.facts_order[-len(built_facts):] == built_facts if built_facts else True
     assert memory.teaser == built_teaser
     assert memory.bag(bag.id)["chapter"] == 0
@@ -523,3 +537,58 @@ async def test_a_recipe_brewed_with_the_coffee_long_ago_is_not_a_first_time():
     runtime, _ = await _runtime(lab)
     await _focus_brew(runtime, bag)
     assert runtime.focus_of("run-9") is None
+
+
+async def _whole_brew(runtime, bean_id):
+    await _started(runtime, bean_id)
+    if runtime._agent_task is not None:
+        await asyncio.gather(runtime._agent_task, return_exceptions=True)
+    await runtime.async_on_stage("draining", 4)
+    await runtime.async_on_stage("done", None)
+
+
+def _asked_angle(runtime):
+    structure = runtime.hass.services.async_call.await_args.args[2]["structure"]
+    return structure["wait_1"]["description"].split("Keep to one subject, the same in every text "
+                                                    "of this cup: ", 1)[1].split(".", 1)[0]
+
+
+async def test_each_cup_of_a_pair_keeps_to_the_next_angle():
+    runtime, bag = await _bag_runtime()
+    await _whole_brew(runtime, bag.id)
+    assert _asked_angle(runtime) == ANGLES["aroma"]
+    await _whole_brew(runtime, bag.id)
+    assert _asked_angle(runtime).startswith("sweetness")
+    assert runtime.memory.angles(f"{bag.id}|r")["told"] == ["aroma", "sweetness"]
+
+
+async def test_with_every_angle_told_and_nothing_new_no_agent_is_asked():
+    runtime, bag = await _bag_runtime()
+    for _ in ANGLES:
+        await _whole_brew(runtime, bag.id)
+    call = runtime.hass.services.async_call
+    assert call.await_count == len(ANGLES)
+    await _started(runtime, bag.id)
+    assert call.await_count == len(ANGLES) and runtime._built is None
+    await runtime.async_on_stage("waiting", 1)
+    assert runtime.current["kind"] == "bag" and runtime.current["story"] != "Agent cup."
+
+
+async def test_a_new_rating_of_the_pair_starts_its_angles_again():
+    runtime, bag = await _bag_runtime()
+    for _ in ANGLES:
+        await _whole_brew(runtime, bag.id)
+    lab = runtime.entry.runtime_data.coffee_lab
+    await lab.async_consume(bean_id=bag.id, grams=15, run_id="rated", recipe="R")
+    brew = (await lab.store.async_list_brews(bean_id=bag.id))[0]
+    await lab.store.async_rate_brew(brew.id, rating=3)
+    await _whole_brew(runtime, bag.id)
+    assert runtime.hass.services.async_call.await_count == len(ANGLES) + 1
+    assert _asked_angle(runtime) == ANGLES["aroma"]
+    assert runtime.memory.angles(f"{bag.id}|r")["told"] == ["aroma"]
+
+
+async def test_a_failed_agent_cup_tells_no_angle():
+    runtime, bag = await _bag_runtime(reply=RuntimeError("down"))
+    await _whole_brew(runtime, bag.id)
+    assert runtime.memory.angles(f"{bag.id}|r") is None

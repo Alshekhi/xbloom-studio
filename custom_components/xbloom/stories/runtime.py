@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from ..brew_stage import _follow
 from ..const import CONF_STORY_AGENT
 from . import LANGUAGES, MODES
+from .angles import next_angle, pair_key, signature
 from .agent import AGENT_KINDS, TASK_NAME, build_request, parse_focus, parse_reply, slot_key
 from .compose import BrewTexts, compose
 from .content import Content
@@ -70,6 +71,8 @@ class StoryRuntime:
         self._brew_id = 0
         self._agent_task: asyncio.Future | None = None
         self._agent_texts: list[str] = []
+        # (pair, what it knew, angle) this cup's agent texts keep to, if any.
+        self._angle: tuple[str, str, str] | None = None
         # The built-in texts of an agent brew: its facts, teaser and big story.
         self._built: BrewTexts | None = None
         # What to notice in the brew under way: its run_id, case and sentence.
@@ -226,10 +229,22 @@ class StoryRuntime:
                         dt_util.now().date())
         self._brew_id += 1
         self._agent_texts = []
+        self._angle = None
         if self._agent_task is not None and not self._agent_task.done():
             # The last brew's request would only be dropped when it came back.
             self._agent_task.cancel()
-        if self.mode == "agent":
+        ask = self.mode == "agent"
+        key = pair_key(self._bag["id"] if self._bag else None, recipe)
+        if ask and key is not None:
+            known = signature(recipe, settings or {}, history)
+            name = next_angle(self.memory.angles(key), known)
+            if name is None:
+                # Every angle told and nothing new since: the cup is told built-in.
+                _LOGGER.debug("Brew Stories: nothing new for %s; no story agent asked", key)
+                ask = False
+            else:
+                self._angle = (key, known, name)
+        if ask:
             # The agent writes only this cup's parts; everything else stays
             # built-in, and its slots stay empty until the reply arrives.
             self._built = built
@@ -244,7 +259,8 @@ class StoryRuntime:
             # Tied to the entry: cancelled on unload, never awaited at shutdown.
             self._agent_task = self.entry.async_create_background_task(
                 self.hass, self._ask_agent(self._brew_id, asked, plan, recipe, settings or {},
-                                           self._bag, history, content),
+                                           self._bag, history, content,
+                                           self._angle[2] if self._angle else None),
                 "xbloom brew story agent")
         else:
             self._texts = built
@@ -260,6 +276,7 @@ class StoryRuntime:
     async def _ask_agent(
         self, brew_id: int, asked: BrewTexts, plan: list[dict] | None, recipe: str | None,
         settings: dict, bag: dict | None, history: list[dict], content: Content,
+        angle: str | None = None,
     ) -> None:
         """One request for this cup's parts; a failure leaves them empty.
 
@@ -271,9 +288,10 @@ class StoryRuntime:
             return
         focus = self._focus
         instructions, structure = build_request(
-            asked, plan, recipe, settings, bag, history, await self._rated(), self.memory,
+            asked, plan, recipe, settings, bag, history, await self._rated(),
             content.lang, words=content.entry("words"), verdicts=content.entry("verdicts"),
-            focus=focus["focus"].as_data(focus["text"]) if focus else None)
+            focus=focus["focus"].as_data(focus["text"]) if focus else None, angle=angle,
+            today=dt_util.now().date())
         try:
             async with asyncio.timeout(AGENT_TIMEOUT_S):
                 response = await self.hass.services.async_call(
@@ -374,7 +392,8 @@ class StoryRuntime:
             self._bag["id"] if self._bag else None, told=texts.told, facts=texts.facts,
             big_story_part_told=texts.big_story_part_told,
             country=(self._bag or {}).get("country"), teaser=self._teaser_shown(texts),
-            agent_texts=self._agent_texts, advance_bag=self._built is None,
+            # An angle counts as told only once the agent wrote the cup's texts.
+            angle=self._angle if self._agent_texts else None, advance_bag=self._built is None,
         )
 
     def _part(self, slot: Slot, heading: str, text: str) -> dict[str, Any]:

@@ -11,8 +11,6 @@ from typing import Any, Protocol
 
 STORAGE_VERSION = 1
 STORAGE_KEY = "xbloom.stories.{entry_id}"
-# The texts a story agent told a bag that the next request lists, newest kept.
-AGENT_TOLD_KEEP = 20
 
 
 class Storage(Protocol):
@@ -31,8 +29,9 @@ def _empty() -> dict[str, Any]:
         # The Story language picked; None until one is, so Home Assistant's
         # own is followed.
         "language": None,
-        # Per bag, what a story agent told it, oldest first.
-        "agent_told": {},
+        # Per bag and recipe (`angles.pair_key`), the angles a story agent
+        # told and what the pair knew then (`angles.signature`).
+        "agent_angles": {},
     }
 
 
@@ -43,6 +42,8 @@ class StoryMemory:
 
     async def async_load(self) -> None:
         self._data = {**_empty(), **(await self._store.async_load() or {})}
+        # Texts an agent wrote, once sent back to it, were copied mistakes and all.
+        self._data.pop("agent_told", None)
 
     def bag(self, bean_id: str | None) -> dict[str, Any]:
         found = self._data["bags"].get(bean_id or "")
@@ -76,8 +77,10 @@ class StoryMemory:
     def brews(self) -> int:
         return self._data["brews"]
 
-    def agent_told(self, bean_id: str | None) -> list[str]:
-        return list(self._data["agent_told"].get(bean_id or "", []))
+    def angles(self, key: str | None) -> dict[str, Any] | None:
+        """The angles told a bag and recipe pair, and what it knew then."""
+        kept = self._data["agent_angles"].get(key or "")
+        return {"signature": kept["signature"], "told": list(kept["told"])} if kept else None
 
     @property
     def language(self) -> str | None:
@@ -90,7 +93,7 @@ class StoryMemory:
     async def async_record_brew(
         self, bean_id: str | None, *, told: list[str], facts: list[str],
         big_story_part_told: bool, country: str | None, teaser: dict[str, Any] | None,
-        agent_texts: list[str] | None = None, advance_bag: bool = True,
+        angle: tuple[str, str, str] | None = None, advance_bag: bool = True,
     ) -> None:
         story = self._data["big_story"]
         chapter, part = self.big_story_position(bean_id)
@@ -105,10 +108,14 @@ class StoryMemory:
             if advance_bag:
                 bag["chapter"] += 1
             bag["told"].extend(t for t in told if t not in bag["told"])
-            if agent_texts:
-                kept = self._data["agent_told"].setdefault(bean_id, [])
-                kept.extend(agent_texts)
-                del kept[:-AGENT_TOLD_KEEP]
+        if angle is not None:
+            # (pair, what it knew, the angle told): something new starts it over.
+            key, known, name = angle
+            kept = self._data["agent_angles"].get(key)
+            if kept is None or kept["signature"] != known:
+                kept = self._data["agent_angles"][key] = {"signature": known, "told": []}
+            if name not in kept["told"]:
+                kept["told"].append(name)
         # Least recently told first: a fact told again moves to the end.
         seen = self._data["facts_seen"]
         for fact in facts:
@@ -120,6 +127,9 @@ class StoryMemory:
         await self._store.async_save(self._data)
 
     async def async_forget_bag(self, bean_id: str) -> None:
-        told = self._data["agent_told"].pop(bean_id, None)
-        if self._data["bags"].pop(bean_id, None) is not None or told is not None:
+        angles = self._data["agent_angles"]
+        pairs = [key for key in angles if key.startswith(f"{bean_id}|")]
+        for key in pairs:
+            del angles[key]
+        if self._data["bags"].pop(bean_id, None) is not None or pairs:
             await self._store.async_save(self._data)

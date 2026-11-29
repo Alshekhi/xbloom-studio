@@ -26,7 +26,8 @@ async def _texts(bag=BAG, memory=None):
 async def _request(bag=STOCKED, bag_brews=(), rated=(), recipe="R", **kw):
     texts, plan, memory = await _texts(bag=bag)
     return texts, build_request(texts, plan, recipe, SETTINGS, bag, list(bag_brews), list(rated),
-                                memory, kw.get("language", "en"))
+                                kw.get("language", "en"), words=kw.get("words"),
+                                angle=kw.get("angle"), today=kw.get("today"))
 
 
 async def test_only_the_bag_and_closing_slots_are_asked_for():
@@ -41,6 +42,16 @@ async def test_stock_fields_never_reach_the_agent():
     for field in ("remaining_g", "bag_size_g", "buy_again", "maybe"):
         assert field not in instructions
     assert "orange blossom" in instructions and "Kenya" in instructions
+
+
+async def test_the_language_writing_rules_reach_the_agent():
+    rules = ["Rule one.", "Rule two."]
+    _t, (instructions, _) = await _request(
+        words={"cup": "cup", "coffee": "coffee", "avoid": [], "writing": rules})
+    assert all(f"- {r}" in instructions for r in rules)
+    _t, (instructions, _) = await _request(
+        words={"cup": "cup", "coffee": "coffee", "avoid": [], "writing": []})
+    assert "writing rules" not in instructions
 
 
 async def test_verdicts_are_words():
@@ -120,7 +131,7 @@ async def test_a_first_brew_tells_the_coach_there_is_no_last_time():
 async def test_a_brew_with_no_recipe_known_is_compared_with_nothing():
     texts, plan, memory = await _texts()
     instructions, structure = build_request(texts, plan, None, {}, STOCKED,
-                                            [_brew(recipe=None, grind=50)], [], memory, "en")
+                                            [_brew(recipe=None, grind=50)], [], "en")
     assert "Changed since" not in instructions
     assert "no earlier brew of this recipe" in structure["draining"]["description"]
 
@@ -160,11 +171,49 @@ async def test_the_last_brew_of_the_pair_is_described_even_with_no_verdict_or_ta
 
 async def test_an_unrated_pair_is_coached_toward_what_to_notice():
     _t, (_i, structure) = await _request(bag_brews=[_brew(recipe="R", grind=48)])
-    assert "no verdict yet" in structure["draining"]["description"]
+    assert "Never mention a verdict" in structure["draining"]["description"]
+    assert "no verdict" not in structure["draining"]["description"]
     _t, (_i, structure) = await _request(bag_brews=[_brew(recipe="R", verdict="fine", grind=48)])
-    assert "no verdict yet" not in structure["draining"]["description"]
+    assert "Never mention a verdict" not in structure["draining"]["description"]
+
+
+async def test_no_cause_or_prediction_is_drawn_without_the_data():
+    _t, (instructions, _) = await _request()
+    assert "a past cup as a prediction" in instructions
 
 
 async def test_the_agent_is_told_not_to_order_or_rank_the_roasters_notes():
     _t, (instructions, _) = await _request()
     assert "order, timing or strength" in instructions
+
+
+async def test_both_texts_keep_to_the_cups_angle_and_nothing_earlier_is_sent():
+    _t, (instructions, structure) = await _request(angle="body")
+    assert all("body and texture in the mouth" in f["description"] for f in structure.values())
+    assert "Already" not in instructions
+    _t, (_i, structure) = await _request()
+    assert all("Keep to one subject" not in f["description"] for f in structure.values())
+
+
+
+async def test_the_request_says_today_is_not_in_the_lists():
+    from datetime import date
+    _t, (instructions, _) = await _request(today=date(2026, 1, 2))
+    assert "Today is 2026-01-02. This brew is the one being made now" in instructions
+    _t, (instructions, _) = await _request()
+    assert "Today is" not in instructions
+
+
+async def test_with_an_angle_the_closing_line_is_narrowed_and_no_rated_history_is_sent():
+    rated = [{**_brew(verdict="again"), "bag": "Other bag"}]
+    _t, (instructions, structure) = await _request(angle="aroma", rated=rated)
+    assert "Rated history" not in instructions and "Other bag" not in instructions
+    assert structure["draining"]["description"].startswith("What to check in this cup")
+    _t, (instructions, structure) = await _request(rated=rated)
+    assert "Rated history" in instructions
+
+
+
+async def test_the_last_brew_of_the_recipe_is_found_in_any_case():
+    _t, (instructions, _) = await _request(bag_brews=[_brew(recipe="r", grind=50)], recipe="R")
+    assert "The last brew of this recipe with this bag" in instructions

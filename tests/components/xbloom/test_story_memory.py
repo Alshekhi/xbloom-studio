@@ -84,29 +84,32 @@ async def test_a_forgotten_bag_starts_its_story_again():
     assert memory.bag("bag-1") == {"chapter": 0, "told": []}
 
 
-async def test_agent_texts_are_kept_per_bag_newest_twenty():
+async def test_angles_are_kept_per_pair_until_the_pair_knows_something_new():
     memory = await _memory()
-    for n in range(3):
-        await _brew(memory, "bag-1", agent_texts=[f"t{n}a", f"t{n}b"])
-    await _brew(memory, "bag-2", agent_texts=["other"])
-    assert memory.agent_told("bag-1")[-2:] == ["t2a", "t2b"]
-    assert "t0a" not in memory.agent_told("bag-2")
-    for n in range(3, 14):
-        await _brew(memory, "bag-1", agent_texts=[f"t{n}a", f"t{n}b"])
-    told = memory.agent_told("bag-1")
-    assert len(told) == 20 and told[-1] == "t13b"
+    await _brew(memory, "bag-1", angle=("bag-1|r", "k1", "aroma"))
+    await _brew(memory, "bag-1", angle=("bag-1|r", "k1", "body"))
+    await _brew(memory, "bag-1", angle=("bag-1|r", "k1", "body"))
+    await _brew(memory, "bag-2", angle=("bag-2|r", "k1", "aroma"))
+    assert memory.angles("bag-1|r") == {"signature": "k1", "told": ["aroma", "body"]}
+    await _brew(memory, "bag-1", angle=("bag-1|r", "k2", "sweetness"))
+    assert memory.angles("bag-1|r") == {"signature": "k2", "told": ["sweetness"]}
+    assert memory.angles("bag-2|r")["told"] == ["aroma"]
+    assert memory.angles("x") is None and memory.angles(None) is None
 
 
-async def test_a_file_from_before_agent_mode_loads():
-    memory = await _memory({"bags": {}, "facts_seen": [], "brews": 3})
-    assert memory.agent_told("x") == [] and memory.agent_told(None) == []
+async def test_texts_an_agent_wrote_before_are_dropped_on_load():
+    memory = await _memory({"bags": {}, "facts_seen": [], "brews": 3,
+                            "agent_told": {"bag-1": ["An earlier text."]}})
+    await _brew(memory, "bag-1")
+    assert "agent_told" not in memory._store.data
 
 
-async def test_forgetting_a_bag_forgets_what_the_agent_told_it():
+async def test_forgetting_a_bag_forgets_its_angles():
     memory = await _memory()
-    await _brew(memory, "bag-1", agent_texts=["a"])
+    await _brew(memory, "bag-1", angle=("bag-1|r", "k", "aroma"))
+    await _brew(memory, "bag-10", angle=("bag-10|r", "k", "aroma"))
     await memory.async_forget_bag("bag-1")
-    assert memory.agent_told("bag-1") == []
+    assert memory.angles("bag-1|r") is None and memory.angles("bag-10|r") is not None
 
 
 async def test_a_fact_told_again_moves_to_the_end():

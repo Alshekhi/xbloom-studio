@@ -39,9 +39,10 @@ def _texts(node, path=""):
 def test_both_languages_have_the_same_shape():
     shape_en, shape_ar = _shape(EN), _shape(AR)
     # Count forms differ by language, and so do the words a story agent must
-    # not use; everything else matches.
+    # not use and the writing rules it follows; everything else matches.
     shape_en.pop("counts"), shape_ar.pop("counts")
-    shape_en["words"].pop("avoid"), shape_ar["words"].pop("avoid")
+    for words in (shape_en["words"], shape_ar["words"]):
+        words.pop("avoid"), words.pop("writing")
     assert shape_en == shape_ar
 
 
@@ -78,3 +79,7 @@ def test_no_text_is_longer_than_three_sentences():
         for path, text in _texts(language):
             sentences = [s for s in re.split(r"[.!?؟]+\s*", text) if s.strip()]
             assert len(sentences) <= 3, (path, text)
+
+
+def test_arabic_has_writing_rules_for_the_story_agent():
+    assert AR["words"]["writing"] and all(r.strip() for r in AR["words"]["writing"])
