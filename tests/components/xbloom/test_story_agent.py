@@ -177,6 +177,16 @@ async def test_an_unrated_pair_is_coached_toward_what_to_notice():
     assert "Never mention a verdict" not in structure["draining"]["description"]
 
 
+async def test_a_cup_with_an_angle_keeps_the_unrated_and_nothing_changed_guards():
+    _t, (_i, structure) = await _request(bag_brews=[_brew(recipe="R", grind=48)], angle="body")
+    assert "Never mention a verdict" in structure["draining"]["description"]
+    assert "When nothing changed, never say so" in structure["draining"]["description"]
+    _t, (_i, structure) = await _request(bag_brews=[_brew(recipe="R", verdict="fine", grind=48)],
+                                         angle="body")
+    assert "Never mention a verdict" not in structure["draining"]["description"]
+    assert "When nothing changed, never say so" in structure["draining"]["description"]
+
+
 async def test_no_cause_or_prediction_is_drawn_without_the_data():
     _t, (instructions, _) = await _request()
     assert "a past cup as a prediction" in instructions

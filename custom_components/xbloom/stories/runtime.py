@@ -287,8 +287,10 @@ class StoryRuntime:
             _LOGGER.warning("Brew Stories: no story agent is set; this cup's parts are left empty")
             return
         focus = self._focus
+        # A cup with an angle is told no patterns, so the rated history is not read.
+        rated = [] if angle is not None else await self._rated()
         instructions, structure = build_request(
-            asked, plan, recipe, settings, bag, history, await self._rated(),
+            asked, plan, recipe, settings, bag, history, rated,
             content.lang, words=content.entry("words"), verdicts=content.entry("verdicts"),
             focus=focus["focus"].as_data(focus["text"]) if focus else None, angle=angle,
             today=dt_util.now().date())

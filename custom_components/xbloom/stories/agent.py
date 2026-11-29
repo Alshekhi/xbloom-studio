@@ -32,15 +32,16 @@ _LANGUAGE_NAMES = {"en": "English", "ar": "Modern Standard Arabic"}
 _THIS_CUP = ("What this recipe does for this coffee (its temperatures, pours and ratio "
              "against the coffee's origin, process and the roaster's notes) and what to "
              "smell and taste now and as it cools.")
+_NOTHING_CHANGED = "When nothing changed, never say so."
+# Nothing about the missing verdict: told it, the agent tells the drinker.
+_NO_VERDICT = "Never mention a verdict, a rating or what the record lacks."
 _COACH = ("What changed since the last brew of this recipe with this bag and what to check "
           "in the cup because of it, given that brew's verdict, tasting and planned change; "
-          "then one pattern from the rated history, only if a real one exists. When nothing "
-          "changed, never say so: start with what to check.")
-# Nothing about the missing verdict: told it, the agent tells the drinker.
+          "then one pattern from the rated history, only if a real one exists. "
+          + _NOTHING_CHANGED[:-1] + ": start with what to check.")
 _COACH_UNRATED = ("Say what changed since the last brew of this recipe with this bag, if "
                   "anything, and what to notice in this cup; then one pattern from the rated "
-                  "history, only if a real one exists. Never mention a verdict, a rating or "
-                  "what the record lacks. When nothing changed, never say so.")
+                  "history, only if a real one exists. " + _NO_VERDICT + " " + _NOTHING_CHANGED)
 _COACH_FIRST = ("There is no earlier brew of this recipe with this bag: say what to check in "
                 "this cup, given the coffee and the recipe; then one pattern from the rated "
                 "history, only if a real one exists.")
@@ -171,7 +172,10 @@ def build_request(
         coach = _COACH_NO_BAG
         parts.append("There is no bag for this brew: say nothing about a particular coffee.")
     if angle is not None:
-        coach = _CLOSING
+        # The same guards as the coaching it replaces: the last brew is still sent.
+        guards = ([_NO_VERDICT] if coach is _COACH_UNRATED else []) + (
+            [_NOTHING_CHANGED] if coach in (_COACH, _COACH_UNRATED) else [])
+        coach = " ".join([_CLOSING, *guards])
     elif rated:
         parts.append("Rated history, newest first, for patterns (each verdict as the person "
                      "chose it): " + _brews(rated, ("bag", "country", "process", "recipe",
