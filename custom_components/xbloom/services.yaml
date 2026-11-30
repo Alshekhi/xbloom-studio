@@ -556,6 +556,19 @@ finish_bag:
       selector:
         text:
 
+open_bags:
+
+bag_recipes:
+  fields:
+    bean:
+      selector:
+        text:
+    bean_id:
+      selector:
+        text:
+
+todays_cup:
+
 add_bean:
   fields:
     name:

@@ -64,6 +64,9 @@ SERVICES: dict[str, tuple[Callable[..., Any], vol.Schema]] = {
     "update_bean": (actions.update_bean, vol.Schema({
         **_BAG, vol.Optional("new_name"): str, **_DETAILS,
     })),
+    "open_bags": (actions.open_bags, vol.Schema({})),
+    "bag_recipes": (actions.bag_recipes, vol.Schema(_BAG)),
+    "todays_cup": (actions.todays_cup, vol.Schema({})),
     # How a brew was: the oldest question due, unless brew_id names one of
     # its cups — what the rating notification's buttons call.
     "rate_brew": (actions.rate_brew, vol.Schema({
@@ -76,7 +79,7 @@ SERVICES: dict[str, tuple[Callable[..., Any], vol.Schema]] = {
 }
 
 # The services that are not about a bag.
-_NO_BAG = (actions.add_bean, actions.rate_brew)
+_NO_BAG = (actions.add_bean, actions.rate_brew, actions.open_bags, actions.todays_cup)
 
 
 def async_register_lab_services(hass: HomeAssistant, lab: CoffeeLab) -> Callable[[], None]:

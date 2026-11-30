@@ -22,7 +22,7 @@ The integration registers its services under the `xbloom.` domain:
 - **Machine settings and modules** — `grind`, `tare`, `back_to_home`, `set_mode`, `set_water_source`, `set_temp_unit`, `set_weight_unit`.
 - **Recipe library** — `list_recipes`, `get_recipe`, `build_recipe`, `add_recipe`, `update_recipe`, `delete_recipe`, `save_scaled_recipe`, `archive_recipe`, `restore_recipe`, `list_archived_recipes`.
 - **Community hub** — `search_community`, `get_community_recipe`, `suggest_community`; signed in to the xBloom account, `xbloom_picks`; and `save_shared_recipe`, for any xBloom share link.
-- **Coffee Lab**, while it is on — `add_bean`, `update_bean`, `set_active_bean`, `consume`, `start_tracking`, `finish_bag`, `rate_brew`.
+- **Coffee Lab**, while it is on — `add_bean`, `update_bean`, `set_active_bean`, `consume`, `start_tracking`, `finish_bag`, `rate_brew`; and three that only answer: `todays_cup`, `open_bags` (the open bags a cup can be brewed from, in today's cup's order) and `bag_recipes` (a bag's recipes with the dose for each, in that order).
 - **Diagnostics** — `ble_connect`, `ble_disconnect`, `refresh_status`.
 
 Each service, its fields, and examples appear in **Developer Tools → Actions**, and are documented in `custom_components/xbloom/services.yaml`.

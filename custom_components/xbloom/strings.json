@@ -1123,6 +1123,9 @@
     "bag_not_found": {
       "message": "There is no open or unopened bag called {name}."
     },
+    "bag_not_open": {
+      "message": "{bag} is not an open bag."
+    },
     "bag_ambiguous": {
       "message": "More than one bag is called {name}. Choose one by its id."
     },
@@ -1298,6 +1301,28 @@
           "description": "The bag's id, when two bags share a name."
         }
       }
+    },
+    "open_bags": {
+      "name": "Open bags",
+      "description": "The open coffee bags a cup can be brewed from, in today's cup's order."
+    },
+    "bag_recipes": {
+      "name": "Recipes for a bag",
+      "description": "An open bag's recipes with the dose for each, in the order today's cup offers them.",
+      "fields": {
+        "bean": {
+          "name": "Bag",
+          "description": "The bag, by its name."
+        },
+        "bean_id": {
+          "name": "Bag id",
+          "description": "The bag's id, when two bags share a name."
+        }
+      }
+    },
+    "todays_cup": {
+      "name": "Today's cup",
+      "description": "The cup to brew next: the bag, the recipe, the dose and why."
     },
     "add_bean": {
       "name": "Add a bag",

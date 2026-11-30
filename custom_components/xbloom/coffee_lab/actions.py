@@ -290,6 +290,53 @@ async def todays_cup(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
     return {"todays_cup": {k: v for k, v in facts.items() if v is not None}}
 
 
+_RECIPE_SOURCES = ("rated_again", "brewed_with_bag", "like_this_coffee", "community")
+
+
+def _picks(lab: CoffeeLab) -> list[Any]:
+    """Every cup today's cup has on offer, best first; none before its first refresh."""
+    cup = getattr(lab, "todays_cup", None)
+    return list(getattr(cup, "picks", None) or [])
+
+
+async def _open_coffee(lab: CoffeeLab) -> dict[str, Bean]:
+    beans = await lab.store.async_list_beans(selectable_only=False)
+    return {b.id: b for b in beans if b.kind == "coffee" and b.status == "open"}
+
+
+async def open_bags(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
+    """The open coffee bags a cup can be brewed from, in today's cup's order."""
+    opened = await _open_coffee(lab)
+    seen: list[str] = []
+    for pick in _picks(lab):
+        if pick.bag_id in opened and pick.bag_id not in seen:
+            seen.append(pick.bag_id)
+    return {"bags": [{"bean_id": i, "name": opened[i].name} for i in seen]}
+
+
+async def bag_recipes(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
+    """An open bag's recipes with the dose for each, in the order today's cup offers them."""
+    opened = await _open_coffee(lab)
+    bean_id = args.get("bean_id")
+    if bean_id is None:
+        name = str(args.get("bean") or "")
+        matches = [b.id for b in opened.values() if b.name.casefold() == name.casefold()]
+        if len(matches) > 1:
+            raise refuse("bag_ambiguous", name=name)
+        bean_id = matches[0] if matches else None
+        if bean_id is None:
+            raise refuse("bag_not_open", bag=name)
+    if bean_id not in opened:
+        raise refuse("bag_not_open", bag=str(bean_id))
+    recipes = []
+    for pick in _picks(lab):
+        if pick.bag_id != bean_id or not pick.recipe:
+            continue
+        source = next((r for r in pick.reasons if r in _RECIPE_SOURCES), None)
+        recipes.append({"recipe": pick.recipe, "dose": float(pick.dose_g), "source": source})
+    return {"recipes": recipes}
+
+
 async def stats(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
     period = args.get("period") or DEFAULT_STATS_PERIOD
     if period not in PERIODS:
