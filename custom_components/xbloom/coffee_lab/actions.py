@@ -305,11 +305,15 @@ async def _open_coffee(lab: CoffeeLab) -> dict[str, Bean]:
 
 
 async def open_bags(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
-    """The open coffee bags a cup can be brewed from, in today's cup's order."""
+    """The open coffee bags a cup can be brewed from, in today's cup's order.
+
+    A bag today's cup offers alone, with no recipe for the current drink, is left out:
+    bag_recipes would have nothing to offer for it.
+    """
     opened = await _open_coffee(lab)
     seen: list[str] = []
     for pick in _picks(lab):
-        if pick.bag_id in opened and pick.bag_id not in seen:
+        if pick.recipe and pick.bag_id in opened and pick.bag_id not in seen:
             seen.append(pick.bag_id)
     return {"bags": [{"bean_id": i, "name": opened[i].name} for i in seen]}
 

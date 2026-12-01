@@ -34,6 +34,17 @@ async def test_open_bags_lists_only_open_coffee():
     assert got == {"bags": [{"bean_id": lake.id, "name": "Lake"}, {"bean_id": hill.id, "name": "Hill Farm"}]}
 
 
+async def test_open_bags_leaves_out_a_bag_with_no_recipe_for_the_drink():
+    # Today's cup offers such a bag alone, with no recipe; a menu listing it would lead
+    # to an empty recipe list.
+    lab = await _lab()
+    hill = await _bag(lab, name="Hill Farm", status="open")
+    lake = await _bag(lab, name="Lake", status="open")
+    lab.todays_cup = SimpleNamespace(picks=[_pick(hill, "Bright", 17.0), _pick(lake, None, 16.0)])
+    assert await actions.open_bags(lab, {}) == {"bags": [{"bean_id": hill.id, "name": "Hill Farm"}]}
+    assert await actions.bag_recipes(lab, {"bean_id": hill.id}) != {"recipes": []}
+
+
 async def test_open_bags_without_todays_cup_is_empty():
     lab = await _lab()
     await _bag(lab, status="open")
