@@ -32,7 +32,7 @@ import voluptuous as vol
 from homeassistant.util import dt as dt_util
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -398,6 +398,25 @@ def _brew_settings(recipe: dict) -> dict:
         "temperature_c": _shared("temperature_c"),
         "flow_rate": _shared("flow_rate"),
     }
+
+
+def dose_window(recipe: dict) -> tuple[float, float] | None:
+    """The doses a recipe can brew, from its cup type (xbloom.spec), or None when its cup is unknown."""
+    try:
+        found = spec.CUP_DOSE.get(int(recipe.get("cup_type")))
+    except (TypeError, ValueError):
+        return None
+    return (found.min, found.max) if found else None
+
+
+def check_dose(recipe: dict, dose: float) -> None:
+    """Refuse a per-brew dose outside the recipe's cup window: the pours are
+    scaled to it, so a dose the cup cannot take brews the wrong amount of water."""
+    window = dose_window(recipe)
+    if window is not None and not window[0] <= float(dose) <= window[1]:
+        from .tool_common import refuse
+
+        raise refuse("dose_out_of_range", dose=f"{float(dose):g}", min=f"{window[0]:g}", max=f"{window[1]:g}")
 
 
 def brew_started_payload(recipe_name, total_pours: int, recipe: dict, meta: dict) -> dict:
@@ -808,6 +827,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         _ovr_dose = data.get("dose")
         _ovr_ratio = data.get("ratio")
         _ovr_grind = data.get("grind_size")
+        # A changed dose must suit the cup; the recipe's own dose is the recipe's to keep.
+        if _ovr_dose is not None and float(_ovr_dose) != float(recipe.get("dose_g") or -1):
+            check_dose(recipe, _ovr_dose)
         if _ovr_dose is not None or _ovr_ratio is not None or _ovr_grind is not None:
             from xbloom.brew_scale import scale_recipe
             recipe = scale_recipe(
@@ -1128,7 +1150,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if adopted is not None:
             recipe, recipe_name = adopted
         else:
-            recipe, recipe_name, _saved = await _brew_recipe(data, "xbloom.start_brew")
+            try:
+                recipe, recipe_name, _saved = await _brew_recipe(data, "xbloom.start_brew")
+            except ServiceValidationError:
+                # Refused before anything ran: no event will ever carry this run.
+                if entry.runtime_data.callbacks is not None:
+                    entry.runtime_data.callbacks.forget(meta["run_id"])
+                raise
         if recipe is None:
             _fire_failed("recipe_not_found", data.get("recipe_name"))
             return {"run_id": meta["run_id"]}
@@ -2280,7 +2308,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         recipe = next(
             (r for r in (coordinator.data or []) if r.get("name") == name), None
         )
-        return {"recipe": recipe}
+        # The doses its cup can brew, so a caller can offer only those.
+        window = dose_window(recipe) if recipe else None
+        return {"recipe": recipe, "dose_range": {"min": window[0], "max": window[1]} if window else None}
 
     # -- Community hub: recipes others shared, read without an account ----- #
     # A hub recipe is brewed or slotted through its share_url, which the brew

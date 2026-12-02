@@ -210,6 +210,10 @@ class Callbacks:
         """Before the brew is dispatched, so no early event is missed."""
         self._pending[run_id] = Pending(target=target, context=context, progress=progress)
 
+    def forget(self, run_id: str) -> None:
+        """A run refused before it was dispatched: nothing will ever report it."""
+        self._pending.pop(run_id, None)
+
     # -- what happens ------------------------------------------------------
 
     def _enqueue(self, run_id: str, pending: Pending, event: str, final: bool, data: dict) -> None:
