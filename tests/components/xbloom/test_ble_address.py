@@ -87,3 +87,20 @@ async def test_nothing_is_saved_when_the_name_is_not_seen():
         found = await _resolve_ble_device(hass, _entry(), BLE_NAME)
     assert found is None
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_with_no_adapter_to_connect_through_the_machine_is_not_found():
+    # Home Assistant still answers from the machine's last advertisement, and
+    # a connect would retry for over a minute before failing; with no adapter
+    # registered, nothing could reach it.
+    from homeassistant.components import bluetooth
+    hass = MagicMock()
+    scan, lookup = _bluetooth(seen=[_info(BLE_NAME, ADDRESS)], by_address=MagicMock())
+    with scan, lookup as by_address, patch.object(
+        bluetooth, "async_scanner_count", MagicMock(return_value=0)
+    ) as count:
+        found = await _resolve_ble_device(hass, _entry(**{CONF_BLE_ADDRESS: ADDRESS}), BLE_NAME)
+    assert found is None
+    count.assert_called_once_with(hass, connectable=True)
+    by_address.assert_not_called()

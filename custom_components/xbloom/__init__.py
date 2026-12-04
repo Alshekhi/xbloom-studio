@@ -470,6 +470,16 @@ async def _resolve_ble_device(hass: HomeAssistant, entry: ConfigEntry, ble_name:
     network) and lets `bleak_retry_connector` clean up stale handles.
     """
     from homeassistant.components import bluetooth
+    # With no adapter able to connect, the lookups below still answer from
+    # the machine's last advertisement, and the connect then retries for over
+    # a minute — its retries take "no adapter" for a busy one — before
+    # failing. Only "none at all" is final: an adapter forgets a device it
+    # has not heard for a few minutes even while connected to it, so the
+    # machine missing from every adapter's list right after a long link is
+    # no reason to refuse.
+    if bluetooth.async_scanner_count(hass, connectable=True) == 0:
+        _LOGGER.warning("xbloom: no Bluetooth adapter or proxy can connect to %r", ble_name)
+        return None
     address = entry.data.get(CONF_BLE_ADDRESS)
     if address:
         return bluetooth.async_ble_device_from_address(hass, address, connectable=True)
