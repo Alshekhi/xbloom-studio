@@ -51,6 +51,19 @@ class WaterTracker:
         # how much is unknown, so what is left is too.
         self._left_unknown = False
 
+    def screen_on_reconnect(self, screen, now: float) -> tuple[str, dict] | None:
+        """The screen a reconnect's status reply found, in place of the frames
+        the link drop swallowed: the machine sends no screen change for the
+        screen already showing. The water screen starts a pause (the brew was
+        pouring, or it could not be on it mid-brew); any other screen ends one
+        that began before the drop and was resumed during it."""
+        if screen == ACTIVITY_WATER_SHORTAGE:
+            self._pouring = True
+            return self.feed({"cmd": NOTIFY_MACHINE_ACTIVITY, "activity": screen}, now)
+        if screen is not None and self._paused_since is not None:
+            return self.feed({"cmd": NOTIFY_MACHINE_RESUMED}, now)
+        return None
+
     def feed(self, decoded: dict, now: float) -> tuple[str, dict] | None:
         """Take one frame; return the decision it led to, if any."""
         cmd = decoded.get("cmd")

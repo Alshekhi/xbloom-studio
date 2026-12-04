@@ -94,6 +94,9 @@ variables:
   quiet_connect_for_recipe: !input quiet_connect_for_recipe
   quiet_for_recipe: >-
     {{ (trigger.event.data.for_recipe | default(false)) and quiet_connect_for_recipe }}
+  # The session ended under a brew Home Assistant is following: the brew gets
+  # the machine back on a link of its own, so the drop is not announced.
+  during_brew: "{{ trigger.event.data.during_brew | default(false) }}"
   notify_service: !input notify_service
   # Carried as a variable, not used as `!input` directly in `target:`. Home
   # Assistant validates every `choose` branch at config load, including ones
@@ -187,6 +190,7 @@ variables:
         جارٍ الاتصال بإكس بلوم
       {%- elif ev == 'xbloom_connect_ready' -%}
         إكس بلوم متصلة
+      {%- elif ev in ['xbloom_connect_failed', 'xbloom_connect_auto_stopped'] and during_brew -%}
       {%- elif ev == 'xbloom_connect_failed' -%}
         تعذر الاتصال بإكس بلوم{% if reason == 'machine_not_found' %}، تعذر العثور على الجهاز{% elif reason == 'machine_busy' %}، الجهاز مشغول{% elif reason == 'connection_lost' %}، انقطع الاتصال{% endif %}
       {%- elif ev == 'xbloom_connect_auto_stopped' -%}
@@ -216,6 +220,7 @@ variables:
         Connecting to xBloom
       {%- elif ev == 'xbloom_connect_ready' -%}
         Connected to xBloom
+      {%- elif ev in ['xbloom_connect_failed', 'xbloom_connect_auto_stopped'] and during_brew -%}
       {%- elif ev == 'xbloom_connect_failed' -%}
         Failed to connect to xBloom{% if reason == 'machine_not_found' %}, device not found{% elif reason == 'machine_busy' %}, device busy{% elif reason == 'connection_lost' %}, connection lost{% endif %}
       {%- elif ev == 'xbloom_connect_auto_stopped' -%}

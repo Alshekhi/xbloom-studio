@@ -104,6 +104,7 @@ class _Stage:
              patch.object(brew_stage, "_entity_id", self._lookup):
             await self.entity.async_added_to_hass()
         self.signal = signals[0]
+        self.reconnect = signals[1]
         calls = self.entity.hass.bus.async_listen.call_args_list
         self.bus = {c.args[0]: c.args[1] for c in calls if c.args[0] != "state_changed"}
         self.followers = [(c.kwargs["event_filter"], c.args[1])
@@ -147,6 +148,9 @@ class _Stage:
 
     def water(self, ml: float) -> None:
         self.frame(NOTIFY_WATER_VOLUME, water_ml=ml)
+
+    def reconnected(self) -> None:
+        self.reconnect()
 
     @property
     def state(self):
@@ -437,3 +441,43 @@ async def test_the_next_pours_water_never_restarts_the_last_wait(stage) -> None:
     stage.now = NOW + timedelta(seconds=40)
     stage.water(48)
     assert stage.attrs["next_pour_at"] == before
+
+
+# --------------------------------------------------------------------------- #
+# Back after a link drop: the water says which pour                           #
+# --------------------------------------------------------------------------- #
+
+async def test_water_past_the_pour_heard_moves_to_the_pour_it_belongs_to(stage) -> None:
+    # The link dropped during pour 1 and came back mid pour 3: the frames for
+    # pours 2 and 3 went unheard, but the water total survives the drop.
+    stage.brew_started()
+    stage.status("grinding")
+    stage.pour(0)
+    stage.status("brewing")
+    stage.reconnected()
+    stage.water(150.0)
+    assert stage.state == "pouring"
+    assert stage.attrs["pour"] == 3
+
+
+async def test_water_at_a_later_pour_s_total_is_its_wait(stage) -> None:
+    stage.brew_started()
+    stage.status("grinding")
+    stage.pour(0)
+    stage.status("brewing")
+    stage.reconnected()
+    stage.water(127.5)
+    assert stage.state == "waiting"
+    assert stage.attrs["pour"] == 2
+
+
+async def test_a_reconnect_left_unused_does_not_carry_into_the_next_brew(stage) -> None:
+    stage.brew_started()
+    stage.status("brewing")
+    stage.reconnected()
+    stage.status("done")
+    stage.status("idle")
+    stage.brew_started()
+    stage.status("brewing")
+    stage.water(0.0)
+    assert stage.state == "idle"

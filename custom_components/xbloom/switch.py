@@ -25,7 +25,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .community_entities import entities_for as community_entities
 from .const import CONF_IDLE_TIMEOUT, DOMAIN
 from .live_session import LiveSessionListener
-from .tool_common import require_machine_control
+from .tool_common import refuse, require_machine_control
 from xbloom.mode_listener import IDLE_TIMEOUT_SEC
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,6 +203,9 @@ class XBloomConnectSwitch(SwitchEntity):
 
     async def async_turn_on(self, **_kwargs) -> None:
         require_machine_control(self._entry)
+        if getattr(getattr(self._entry, "runtime_data", None), "brew_reconnecting", False) is True:
+            # A brew is getting the machine back; it takes one connection.
+            raise refuse("brew_reconnecting")
         await self._listener.start()
         self._attr_is_on = True
         self.async_write_ha_state()

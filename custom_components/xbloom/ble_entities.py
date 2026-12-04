@@ -65,6 +65,11 @@ def signal_brew_lifecycle(entry_id: str) -> str:
     return f"xbloom_ble_brewlife_{entry_id}"
 
 
+def signal_brew_reconnected(entry_id: str) -> str:
+    """A brew's link came back after a drop and the brew is followed on: no payload."""
+    return f"xbloom_brew_reconnected_{entry_id}"
+
+
 def signal_water(entry_id: str) -> str:
     """The tank during a brew Home Assistant started.
 
@@ -201,6 +206,16 @@ class SessionBrew:
 
     async def send_command(self, name: str, frame: bytes, **_kw) -> bool:
         return await self._session.send_confirmed(name, frame)
+
+    @property
+    def link_lost(self) -> bool:
+        """The session ended under the brew: nothing more is heard over it."""
+        return not getattr(self._session, "is_running", False)
+
+    @property
+    def let_go(self) -> bool:
+        """The session was turned off on purpose: the brew lets the machine go."""
+        return getattr(self._session, "stopped_on_purpose", False) is True
 
     async def wait_for_completion(self, timeout: float = 600.0) -> bool:
         """True once ENJOY arrives; False on timeout or when the session ends."""

@@ -34,6 +34,7 @@ from .ble_entities import (
     CMD_BREW_END,
     CMD_RECIPE_BREW_START,
     _device_info,
+    signal_brew_reconnected,
     signal_event,
 )
 from .const import DOMAIN
@@ -129,6 +130,8 @@ class XBloomBrewStageSensor(SensorEntity):
         self._entry = entry
         self._attr_native_value = "idle"
         self._brewing = False
+        # Set when a brew's link came back: the next water reading re-syncs the pour.
+        self._resync = False
         self._plan: list[dict[str, float]] | None = None
         self._pour: int | None = None
         self._next_pour_at = None
@@ -156,6 +159,21 @@ class XBloomBrewStageSensor(SensorEntity):
             return dt_util.utcnow() + timedelta(seconds=step["wait_s"])
         return None
 
+    def _catch_up(self, water: float) -> None:
+        """Move to the pour whose running total covers `water`.
+
+        Pouring while short of that total, waiting once it is reached — with
+        no countdown, since when that wait began went unheard.
+        """
+        for number, step in enumerate(self._plan, start=1):
+            if water <= step["water_ml"] + _WATER_SLACK_ML:
+                self._water = water
+                if water >= step["water_ml"] - _WATER_SLACK_ML:
+                    self._set("waiting", number)
+                else:
+                    self._set("pouring", number)
+                return
+
     def _set(self, stage: str, pour: int | None, next_pour_at=None) -> None:
         if (stage, pour, next_pour_at) == (
                 self._attr_native_value, self._pour, self._next_pour_at):
@@ -171,6 +189,7 @@ class XBloomBrewStageSensor(SensorEntity):
         @callback
         def _on_started(event) -> None:
             self._plan = event.data.get("pours") or None
+            self._resync = False
 
         @callback
         def _on_status(event) -> None:
@@ -189,6 +208,7 @@ class XBloomBrewStageSensor(SensorEntity):
                 self._heard_pour = None
             if status in ("idle", "done"):
                 self._plan = None
+                self._resync = False
             if status in _FOLLOWED:
                 self._set(status, None)
 
@@ -208,6 +228,15 @@ class XBloomBrewStageSensor(SensorEntity):
             if cmd == CMD_BLOOM and "pour_index" in decoded:
                 self._heard_pour = int(decoded["pour_index"]) + 1
             if not self._brewing:
+                return
+            if (self._resync and cmd == NOTIFY_WATER_VOLUME and self._plan
+                    and "water_ml" in decoded):
+                # Back after a link drop: pour frames may have gone unheard,
+                # but the water total survives the drop and says which pour
+                # this is. Only then — in a heard brew the next pour's water
+                # can lead its own frame.
+                self._resync = False
+                self._catch_up(float(decoded["water_ml"]))
                 return
             if cmd == CMD_BLOOM and "pour_index" in decoded:
                 self._set("pouring", self._heard_pour)
@@ -230,9 +259,15 @@ class XBloomBrewStageSensor(SensorEntity):
                     self._water = water
                     self._set("waiting", self._pour, self._countdown(step))
 
+        @callback
+        def _on_reconnected() -> None:
+            self._resync = True
+
         self.async_on_remove(self.hass.bus.async_listen(EV_BREW_STARTED, _on_started))
         self.async_on_remove(
             async_dispatcher_connect(self.hass, signal_event(self._entry.entry_id), _on_frame))
+        self.async_on_remove(async_dispatcher_connect(
+            self.hass, signal_brew_reconnected(self._entry.entry_id), _on_reconnected))
         self.async_on_remove(_follow(self.hass, "sensor", "xbloom_brew_status", _on_status))
         self.async_on_remove(
             _follow(self.hass, "binary_sensor", "xbloom_brew_paused", _on_paused))

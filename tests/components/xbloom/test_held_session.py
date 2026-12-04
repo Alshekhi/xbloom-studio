@@ -175,10 +175,11 @@ async def test_a_recipe_brew_goes_over_the_held_session():
     assert _fired(hass, "xbloom_connect_stopped") == []
 
 
-async def test_a_session_that_ends_mid_brew_ends_the_wait_for_its_ending():
-    # Nothing more can be heard once the session's link is gone, so waiting
-    # the full ten minutes for an ending would only keep the brew "running".
+async def test_connect_turned_off_mid_brew_lets_the_brew_go():
+    # Turning Connect off means letting go of the machine: nothing more is
+    # heard, no reconnect is tried, and the brew ends without an ending.
     session = _BrewingSession()
+    session.stopped_on_purpose = True
     hass, entry, handlers = await _handlers_with(session, hass=_make_hass())
     frames, capture = _frames_through_the_session()
     with capture, _machine_in_range():
@@ -188,8 +189,55 @@ async def test_a_session_that_ends_mid_brew_ends_the_wait_for_its_ending():
         session.is_running = False
         await asyncio.wait_for(entry.tasks[0], timeout=5)
 
+    assert _NoSecondLink.opened == []
     assert _fired(hass, "xbloom_brew_completed") == []
     assert len(_fired(hass, "xbloom_brew_timeout")) == 1
+
+
+class _Reconnect:
+    """The brew's own link, opened after the session dropped."""
+
+    opened: list = []
+
+    def __init__(self, *_a, on_event=None, **_kw):
+        self.link_lost = False
+        _Reconnect.opened.append(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def read_status_snapshot(self, timeout=3.0):
+        return {"cmd": 40521, "system_status": 3, "ui_state": 35}
+
+    async def wait_for_completion(self, timeout=600.0):
+        return True
+
+    async def disconnect(self):
+        return None
+
+
+async def test_a_session_that_drops_mid_brew_is_reconnected_to():
+    # The machine brews on; the brew gets it back on a link of its own and
+    # hears its end there.
+    _Reconnect.opened = []
+    session = _BrewingSession()
+    session.stopped_on_purpose = False
+    hass, entry, handlers = await _handlers_with(session, hass=_make_hass())
+    frames, capture = _frames_through_the_session()
+    with capture, \
+         patch("custom_components.xbloom._resolve_ble_device",
+               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
+         patch("xbloom.ble.XBloomBleClient", _Reconnect):
+        await handlers["start_brew"](MagicMock(data={}))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        session.is_running = False
+        await asyncio.wait_for(entry.tasks[0], timeout=5)
+
+    assert len(_Reconnect.opened) == 1
+    [done] = _fired(hass, "xbloom_brew_completed")
+    assert done["outcome"] == "confirmed"
+    assert _fired(hass, "xbloom_brew_timeout") == []
 
 
 def test_every_refusal_has_a_message_in_each_language():
@@ -225,13 +273,16 @@ async def test_writing_a_slot_goes_over_the_held_session():
     assert _NoSecondLink.opened == []
 
 
-async def test_a_status_refresh_leaves_a_held_session_alone():
-    # The readings already stream over the session; a second link would only
-    # tear it down.
+async def test_a_status_refresh_goes_over_the_held_session():
+    # The status reply comes once per handshake, so a session holds only the
+    # readings it connected with. The refresh sends the handshake over the
+    # session; a second link would tear it down.
     session = _Session()
+    session.read_status_snapshot = AsyncMock(return_value={"cmd": 40521})
     _, _, handlers = await _handlers_with(session)
     with _machine_in_range():
         await handlers["refresh_status"](MagicMock(data={}))
+    session.read_status_snapshot.assert_awaited_once()
     assert _NoSecondLink.opened == []
 
 
@@ -444,3 +495,13 @@ async def test_a_start_that_never_shows_itself_still_fails():
     hass = await _late_start(start_frames=False)
     assert [e["reason"] for e in _fired(hass, "xbloom_brew_failed")] == ["no_reply"]
     assert _fired(hass, "xbloom_brew_started") == []
+
+
+async def test_a_refresh_while_connect_is_still_connecting_does_nothing():
+    # Its own handshake brings the status reply as it connects.
+    session = _Session()
+    session.read_status_snapshot = AsyncMock(side_effect=RuntimeError("no session holds the link"))
+    _, _, handlers = await _handlers_with(session)
+    with _machine_in_range():
+        await handlers["refresh_status"](MagicMock(data={}))
+    assert _NoSecondLink.opened == []

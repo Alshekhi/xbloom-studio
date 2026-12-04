@@ -225,6 +225,10 @@ class LiveSessionListener(XBloomModeListener):
         # Set by a brew running over this session (ble_entities.SessionBrew):
         # what its frames are passed on as.
         self.frame_filter: Callable[[dict], list[dict]] | None = None
+        # Stopped by someone — the switch, a service, an agent — rather than
+        # by the link dropping or the idle timer. A brew over this session
+        # then lets go of the machine instead of reconnecting to it.
+        self.stopped_on_purpose = False
         super().__init__(
             ble_device_resolver=ble_device_resolver,
             mode_name="connect",
@@ -236,6 +240,14 @@ class LiveSessionListener(XBloomModeListener):
             on_raw=self._forward_raw,
         )
 
+    async def start(self) -> None:
+        self.stopped_on_purpose = False
+        await super().start()
+
+    async def stop(self) -> None:
+        self.stopped_on_purpose = True
+        await super().stop()
+
     def _forward_raw(self, decoded: dict) -> None:
         """Dispatch every decoded notification to the same signal the snapshot /
         brew paths use, so the machine-status sensors and setting selects stay
@@ -244,6 +256,10 @@ class LiveSessionListener(XBloomModeListener):
         Refresh status. Runs on the event loop (scheduled by the library)."""
         if self._entry_id is None:
             return
+        if self.frame_filter is not None:
+            # A brew runs over the session: its frames are activity, or a brew
+            # longer than the idle window would close the session under it.
+            self._last_activity = time.monotonic()
         from homeassistant.helpers.dispatcher import async_dispatcher_send
         from .ble_entities import signal_event
         frames = self.frame_filter(decoded) if self.frame_filter else [decoded]
@@ -260,7 +276,17 @@ class LiveSessionListener(XBloomModeListener):
         connecting."""
         if phase in ("connecting", "ready") and self._opened_for_recipe():
             payload = {**payload, "for_recipe": True}
+        if phase in ("failed", "auto_stopped") and self._following_brew():
+            # The brew reconnects on a link of its own; the session ending
+            # under it is not news (the live-control blueprint stays quiet).
+            payload = {**payload, "during_brew": True}
         self.hass.bus.async_fire(f"xbloom_{self.mode_name}_{phase}", payload)
+
+    def _following_brew(self) -> bool:
+        if self._entry_id is None:
+            return False
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        return getattr(getattr(entry, "runtime_data", None), "following_brew", False) is True
 
     def _opened_for_recipe(self) -> bool:
         if self._entry_id is None:

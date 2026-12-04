@@ -171,6 +171,8 @@ BREW_STOP_GRACE_S = 10.0
 # left on the water screen beyond it is reported as a timeout, so it does not
 # hold the machine's brew for good.
 WATER_WAIT_MAX_S = 3600.0
+# How long a brew is waited on for its end, before any time spent waiting for water.
+BREW_ENJOY_WINDOW_S = 600.0
 
 # A second grinder-start frame this soon after one that began a brew belongs to
 # the same press: no brew is started again that quickly.
@@ -193,12 +195,50 @@ def pour_time_s(first_pour: datetime | None, end: datetime | None) -> float | No
     return round((end - first_pour).total_seconds(), 1)
 
 
+# What `_await_brew_outcome` returns when the brew's link dropped before its
+# end was heard: the machine brews on, so the brew is reconnected to.
+LINK_LOST = "link_lost"
+# Between failed reconnect attempts. Each attempt already spends its own time
+# in the connect's retries; this only keeps a failing one from spinning.
+RECONNECT_PAUSE_S = 5.0
+# What the status reply to a reconnect's handshake says about the brew.
+# System status (byte 34) decides: the official app reads 0 or 4 as the brew
+# over, and it reads 3 while a recipe pours. The screen (UI state, byte 42)
+# is the cross-check: 36 done, 1 and 65 home; 35 pouring, 31 recipe ready or
+# paused, 12 water shortage, 34 grinding, 30 gear moving.
+_STATUS_OVER = (0, 4)
+_STATUS_RUNNING = (3, 12)
+_SCREENS_OVER = (36, 1, 65)
+_SCREENS_RUNNING = (35, 31, 12, 34, 30)
+
+
+def brew_state_on_reconnect(status: dict) -> str:
+    """`over`, `running` or `unknown`, from a reconnect's status reply.
+
+    `unknown` is followed like `running`: a brew is never recorded as made on
+    a reading nobody has mapped.
+    """
+    system = status.get("system_status")
+    screen = status.get("ui_state")
+    if system in _STATUS_OVER:
+        return "over"
+    if system in _STATUS_RUNNING:
+        return "running"
+    if screen in _SCREENS_OVER:
+        return "over"
+    if screen in _SCREENS_RUNNING:
+        return "running"
+    return "unknown"
+
+
 async def _wait_for_enjoy(
     ble_client,
     extra_wait_s: Callable[[], float] | None = None,
     clock: Callable[[], float] | None = None,
+    timeout: float = BREW_ENJOY_WINDOW_S,
+    water_max: float = WATER_WAIT_MAX_S,
 ) -> bool:
-    """RD_ENJOY within 600 s, not counting time the brew waited for water.
+    """RD_ENJOY within `timeout` (600 s), not counting time the brew waited for water.
 
     A brew that runs the tank dry waits until it is refilled and the knob
     pressed, however long that takes. `extra_wait_s` reports that waiting
@@ -209,7 +249,6 @@ async def _wait_for_enjoy(
     """
     if clock is None:
         clock = asyncio.get_running_loop().time
-    timeout = 600.0
     extended = 0.0
     while True:
         before = extra_wait_s() if extra_wait_s is not None else 0.0
@@ -219,7 +258,7 @@ async def _wait_for_enjoy(
         if clock() - started < timeout:
             return False
         accrued = (extra_wait_s() - before) if extra_wait_s is not None else 0.0
-        timeout = min(accrued, WATER_WAIT_MAX_S - extended)
+        timeout = min(accrued, water_max - extended)
         if timeout <= 0:
             return False
         extended += timeout
@@ -233,6 +272,9 @@ async def _await_brew_outcome(
     stopped_home: asyncio.Event | None = None,
     extra_wait_s: Callable[[], float] | None = None,
     clock: Callable[[], float] | None = None,
+    timeout: float = BREW_ENJOY_WINDOW_S,
+    link_lost: Callable[[], bool] | None = None,
+    water_max: float = WATER_WAIT_MAX_S,
 ) -> str | None:
     """Wait for the brew to end, and report which signal said so.
 
@@ -252,8 +294,12 @@ async def _await_brew_outcome(
     A brew that goes back to the home screen while running, before BREW_END,
     was stopped at the machine: ``cancelled``, unless a fault it gives up on
     arrives within BREW_STOP_GRACE_S, which makes it ``stopped``.
+
+    ``LINK_LOST`` when the wait for ENJOY ended because the link dropped
+    (``link_lost`` says so) before any ending was heard.
     """
-    enjoy = asyncio.ensure_future(_wait_for_enjoy(ble_client, extra_wait_s, clock))
+    enjoy = asyncio.ensure_future(
+        _wait_for_enjoy(ble_client, extra_wait_s, clock, timeout, water_max))
     ended = asyncio.ensure_future(brew_end_seen.wait())
     stopped = asyncio.ensure_future(fault_stopped.wait())
     left = asyncio.ensure_future((stopped_home or asyncio.Event()).wait())
@@ -274,7 +320,9 @@ async def _await_brew_outcome(
             return "stopped"
         if enjoy in done:
             # ENJOY (or the 600 s safety net) resolved first.
-            return "confirmed" if enjoy.result() else None
+            if enjoy.result():
+                return "confirmed"
+            return LINK_LOST if link_lost is not None and link_lost() else None
         # BREW_END came first — give ENJOY its usual head start before
         # deciding the machine is not going to send it. The machine returning
         # to its home screen ends that wait early: it cannot be about to
@@ -368,6 +416,14 @@ class XBloomRuntimeData:
     # brew ends. Brew Status reads it on the brew's first frame, which is the
     # same with the grinder or without (ble_entities.brew_skips_grinder).
     brew_grinds: bool | None = None
+    # A brew Home Assistant started is under way: set once the machine has
+    # taken it, cleared when its task ends. The Connect session reads it to
+    # say a drop happened during a brew (live_session.py).
+    following_brew: bool = False
+    # That brew lost its link and is getting the machine back: other actions
+    # are refused meanwhile, so none takes the one connection the machine
+    # allows (`_resolve_ble_device`).
+    brew_reconnecting: bool = False
 
 
 type XBloomConfigEntry = ConfigEntry[XBloomRuntimeData]
@@ -452,7 +508,9 @@ def _resolve_ble_name(entry: ConfigEntry) -> str | None:
     return f"XBLOOM {serial[-6:]}" if serial else None
 
 
-async def _resolve_ble_device(hass: HomeAssistant, entry: ConfigEntry, ble_name: str):
+async def _resolve_ble_device(
+    hass: HomeAssistant, entry: ConfigEntry, ble_name: str, *, for_brew: bool = False,
+):
     """Look up a connectable BLEDevice for this machine through HA's
     bluetooth integration.
 
@@ -470,6 +528,11 @@ async def _resolve_ble_device(hass: HomeAssistant, entry: ConfigEntry, ble_name:
     network) and lets `bleak_retry_connector` clean up stale handles.
     """
     from homeassistant.components import bluetooth
+    # A brew getting the machine back after its link dropped: the machine
+    # takes one connection at a time, so anything else would take it from
+    # the brew.
+    if not for_brew and getattr(entry.runtime_data, "brew_reconnecting", False) is True:
+        raise refuse("brew_reconnecting")
     # With no adapter able to connect, the lookups below still answer from
     # the machine's last advertisement, and the connect then retries for over
     # a minute — its retries take "no adapter" for a busy one — before
@@ -525,7 +588,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         ble_name = _resolve_ble_name(entry)
         if not ble_name:
             return None
-        return await _resolve_ble_device(hass, entry, ble_name)
+        try:
+            return await _resolve_ble_device(hass, entry, ble_name)
+        except ServiceValidationError:
+            # A brew is getting the machine back; Connect waits its turn.
+            return None
 
     entry.runtime_data = XBloomRuntimeData(
         coordinator=coordinator,
@@ -1050,6 +1117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CMD_MACHINE_ACTIVITY,
             FirstPourFromWater,
             signal_brew_lifecycle,
+            signal_brew_reconnected,
             signal_event,
             signal_water,
         )
@@ -1312,6 +1380,106 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "ended_at": datetime.now(timezone.utc).isoformat(), **meta,
             }
 
+        def _water_wait() -> float:
+            return water.paused_seconds(hass.loop.time()) if water is not None else 0.0
+
+        async def _on_reconnected_event(decoded: dict) -> None:
+            # Straight through: the first-pour-from-water stand-in is for a
+            # brew heard from its start, and would take the water already
+            # poured before the drop for the first pour.
+            try:
+                await _observe(decoded)
+            finally:
+                async_dispatcher_send(hass, signal_event(entry.entry_id), decoded)
+
+        def _link_gone(client) -> bool:
+            # The brew's own link says so itself; a Connect session has ended.
+            return bool(getattr(client, "link_lost", False))
+
+        async def _follow_after_drop(dropped, waiting_since: float) -> str | None:
+            """Get the machine back after the brew's link dropped, and follow on.
+
+            The machine brews on without the link, so the brew is reconnected
+            to on a link of its own and followed to its end within the window
+            it already had (BREW_ENJOY_WINDOW_S, plus the time it waited for
+            water). Found already over — done or home — the coffee was made:
+            `presumed`. Connect turned off on purpose lets go: no reconnect.
+            Returns the outcome, or None when the window runs out first.
+            """
+            if getattr(dropped, "let_go", False):
+                _LOGGER.info("xbloom.start_brew: Connect turned off — no longer following the brew")
+                return None
+            from xbloom.ble import XBloomBleClient
+
+            def left() -> float:
+                water_s = min(_water_wait(), WATER_WAIT_MAX_S)
+                return waiting_since + BREW_ENJOY_WINDOW_S + water_s - hass.loop.time()
+
+            entry.runtime_data.brew_reconnecting = True
+            brew_session["client"] = None
+            _LOGGER.info("xbloom.start_brew: link lost mid-brew — reconnecting")
+            try:
+                while left() > 0:
+                    device = await _resolve_ble_device(hass, entry, ble_name, for_brew=True)
+                    client = None
+                    try:
+                        if device is not None:
+                            client = XBloomBleClient(device, on_event=_on_reconnected_event)
+                            await client.__aenter__()
+                            # Before the handshake: the water readings it turns
+                            # back on are what re-syncs Brew Stage's pour.
+                            async_dispatcher_send(
+                                hass, signal_brew_reconnected(entry.entry_id))
+                            status = await client.read_status_snapshot()
+                            if status is not None:
+                                state = brew_state_on_reconnect(status)
+                                _LOGGER.info(
+                                    "xbloom.start_brew: reconnected — brew %s "
+                                    "(system status %s, screen %s)",
+                                    state, status.get("system_status"), status.get("ui_state"),
+                                )
+                                if state == "over":
+                                    return "presumed"
+                                screen = status.get("ui_state")
+                                if water is not None:
+                                    decision = water.screen_on_reconnect(screen, hass.loop.time())
+                                    if decision is not None:
+                                        _send_water(decision[0], decision[1], water.state)
+                                if screen is not None and screen not in _SCREENS_OVER:
+                                    # The machine sends no screen change for the
+                                    # screen already showing, so the entities —
+                                    # paused, Brew Stage — are told it here, as
+                                    # the frame the drop swallowed would have.
+                                    async_dispatcher_send(
+                                        hass, signal_event(entry.entry_id),
+                                        {"cmd": CMD_MACHINE_ACTIVITY, "activity": screen})
+                                entry.runtime_data.brew_reconnecting = False
+                                brew_session["client"] = client
+                                outcome = await _await_brew_outcome(
+                                    client, brew_end_seen, went_home, fault_stopped,
+                                    stopped_home, extra_wait_s=_water_wait,
+                                    clock=hass.loop.time, timeout=max(left(), 0.0),
+                                    link_lost=lambda: client.link_lost,
+                                    # The water wait already counted before the drop.
+                                    water_max=WATER_WAIT_MAX_S - min(_water_wait(), WATER_WAIT_MAX_S),
+                                )
+                                if outcome != LINK_LOST:
+                                    return outcome
+                                entry.runtime_data.brew_reconnecting = True
+                                brew_session["client"] = None
+                                _LOGGER.info("xbloom.start_brew: link lost again — reconnecting")
+                    except Exception as err:  # noqa: BLE001 — one attempt failing
+                        _LOGGER.debug("xbloom.start_brew: reconnect attempt failed: %s", err)
+                    finally:
+                        if client is not None:
+                            brew_session["client"] = None
+                            await client.disconnect()
+                    await asyncio.sleep(min(RECONNECT_PAUSE_S, max(left(), 0.0)))
+                _LOGGER.info("xbloom.start_brew: the machine could not be reached again in time")
+                return None
+            finally:
+                entry.runtime_data.brew_reconnecting = False
+
         async def _run_brew() -> None:
             # The machine issues no brew identifier, but consumers need one to
             # make completion processing idempotent — a duplicate completion
@@ -1415,14 +1583,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                         brew_started_payload(recipe_name, total_pours, recipe, meta),
                     )
                     started = True
+                    entry.runtime_data.following_brew = True
+                    waiting_since = hass.loop.time()
                     outcome = await _await_brew_outcome(
                         ble_client, brew_end_seen, went_home, fault_stopped, stopped_home,
-                        extra_wait_s=(
-                            None if water is None
-                            else lambda: water.paused_seconds(hass.loop.time())
-                        ),
+                        extra_wait_s=_water_wait,
                         clock=hass.loop.time,
+                        link_lost=lambda: _link_gone(ble_client),
                     )
+                if outcome == LINK_LOST:
+                    outcome = await _follow_after_drop(ble_client, waiting_since)
                 completed = outcome == "confirmed"
                 # A fault the machine stops for (no beans) used no coffee even
                 # though the grinder started: it found nothing to grind. A brew
@@ -1537,6 +1707,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             finally:
                 brew_session["client"] = None
                 entry.runtime_data.brew_grinds = None
+                entry.runtime_data.following_brew = False
+                entry.runtime_data.brew_reconnecting = False
                 if water is not None:
                     # Nobody reads the tank once the brew is over.
                     _send_water(None, {}, None)
@@ -2163,19 +2335,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         refreshes the machine's status sensors (water, grind size, mode, water
         source, units, voltage, …) on demand — no persistent session required.
         Awaitable, so an automation can call this and *then* act on fresh data.
-        While a Connect session holds the link a second connection would tear
-        it down, so this does nothing then; the readings are the session's own
-        status reply, sent once when it connected.
+        The machine takes one connection at a time, so when a brew's own link
+        or a Connect session already holds it, the handshake goes over that
+        link instead: a second connection would tear it down.
         """
         from xbloom.ble import XBloomBleClient
 
         from .ble_entities import held_session
 
-        if held_session(entry) is not None:
-            _LOGGER.info(
-                "xbloom.refresh_status: the Connect session holds the link "
-                "already — not opening a second link",
-            )
+        brew_client = brew_session["client"]
+        if brew_client is not None and not entry.runtime_data.following_brew:
+            # The brew is still sending its steps; its own handshake brings the
+            # status reply, and a second one now would cross its answers.
+            _LOGGER.info("xbloom.refresh_status: a brew is starting — its status reply is on the way")
+            return
+        holder = (
+            brew_client if hasattr(brew_client, "read_status_snapshot")
+            else held_session(entry)
+        )
+        if holder is not None:
+            try:
+                snap = await holder.read_status_snapshot(timeout=4.0)
+            except RuntimeError:
+                # The link holding the machine is still opening (its own
+                # handshake brings the status reply) or has just closed.
+                _LOGGER.info("xbloom.refresh_status: the link holding the machine is not ready — not refreshed")
+                return
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.error("xbloom.refresh_status: BLE dispatch failed: %s", err)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="connection_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+            if snap is None:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_status")
+            _LOGGER.info("xbloom.refresh_status: ✓ refreshed over the link already held")
             return
 
         ble_name = _resolve_ble_name(entry)
