@@ -464,7 +464,7 @@ class XBloomBleDisconnectButton(_XBloomSimpleCommandButton):
 
 
 class XBloomRefreshStatusButton(_XBloomSimpleCommandButton):
-    """Method-1 snapshot: briefly open BLE, capture one status heartbeat, then
+    """Method-1 snapshot: briefly open BLE, capture the status reply, then
     disconnect — refreshes every machine-status sensor (and stamps "Status
     updated") without holding a Connect session. Thin shim over the
     ``xbloom.refresh_status`` service so the dashboard has a real, named button

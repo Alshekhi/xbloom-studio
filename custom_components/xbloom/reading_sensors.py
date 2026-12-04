@@ -9,7 +9,7 @@ with zero blueprints installed. Display and audio are independent choices.
 
 Only values that stay TRUE when read are kept as sensors. On-change-only knob
 readings (grinder speed, pour pattern, brew temperature, brew ratio) were
-removed: they are not in the machine's heartbeat, so a sensor could never
+removed: they are not in the machine's status reply, so a sensor could never
 reflect the current setting — it would show a stale value forever, which is
 worse than absent. Voice announcements (the
 live-session blueprint) still report those knob turns correctly, as events —
@@ -20,7 +20,7 @@ What remains:
     an ``xbloom.start_brew`` brew; ``current_pour`` starts at 0 and resets to 0
     when the brew ends (never a standing stale value).
   * ``grind_size`` and ``last_recipe_card`` — grind size is synced from the
-    heartbeat, so it is correct on any connection, not only on a knob-turn.
+    status reply, so it is correct on any connection, not only on a knob-turn.
   * ``current_module`` — LIVE only: which module you are on while a Connect
     session streams, and unknown when no session is active (never stale). This
     is the honest gate a dashboard uses to reveal the module you are on.
@@ -93,7 +93,7 @@ class _XBloomReadingSensor(RestoreSensor, SensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _events: tuple[str, ...] = ()
-    # Optional heartbeat field (from ble.decode_notification, delivered via
+    # Optional status reply field (from ble.decode_notification, delivered via
     # signal_event) this sensor also syncs from — so it reflects the machine's
     # real value on any connection, not just a live-session knob-turn.
     _signal_field: str | None = None
@@ -144,7 +144,7 @@ class XBloomGrindSizeSensor(_XBloomReadingSensor):
     _attr_unique_id = "xbloom_grind_size"
     _attr_icon = "mdi:dots-grid"
     _events = (EV_GRINDER_KNOB, EV_BREWER_SETTING)
-    # Also synced from the heartbeat (grind_size_current) so it's correct on any
+    # Also synced from the status reply (grind_size_current) so it's correct on any
     # connection, not only when the grind knob is turned during a live session.
     _signal_field = "grind_size_current"
 
@@ -158,7 +158,7 @@ class XBloomGrindSizeSensor(_XBloomReadingSensor):
 
 # NOTE: The on-change-only knob sensors (grind_speed, pour_pattern,
 # brew_temperature, brew_ratio) were removed — they are not in the machine's
-# heartbeat, so as sensors they could only ever show a stale value. Their knob
+# status reply, so as sensors they could only ever show a stale value. Their knob
 # turns are still announced (voice) via the live-session blueprint, which is the
 # correct medium for on-change data. See the module docstring.
 

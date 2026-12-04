@@ -126,7 +126,7 @@ def test_available_when_logged_in_with_serial_and_latest() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# installed_version — captured from the BLE heartbeat                         #
+# installed_version — captured from the BLE status reply                      #
 # --------------------------------------------------------------------------- #
 def test_ble_event_captures_firmware_version() -> None:
     entity = _make_entity()
@@ -136,7 +136,7 @@ def test_ble_event_captures_firmware_version() -> None:
 
 
 def test_ble_event_without_version_is_ignored() -> None:
-    """Most heartbeats carry no fw_version — they must not write state."""
+    """Most notifications carry no fw_version — they must not write state."""
     entity = _make_entity()
     entity._on_ble_event({"weight": 18.2})
     assert entity.installed_version is None
@@ -144,7 +144,7 @@ def test_ble_event_without_version_is_ignored() -> None:
 
 
 def test_repeated_same_version_does_not_rewrite_state() -> None:
-    """The heartbeat repeats forever; only a *change* is worth a state write."""
+    """Every connection reports the version again; only a *change* is worth a state write."""
     entity = _make_entity(installed="1.2.0")
     entity._on_ble_event({"fw_version": "1.2.0"})
     entity.schedule_update_ha_state.assert_not_called()

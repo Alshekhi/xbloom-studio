@@ -255,10 +255,11 @@ CMD_BYPASS           = 40520  # RD_BYPASS — bypass/dilution pour
 # The machine's fault vocabulary (cmd -> status, event type) lives in
 # spec.FAULTS, the portable single source of truth.
 
-# Water is the one fault the machine also reports continuously, through the
-# MachineInfo heartbeat's `water_enough`. Both describe one condition, so the
-# heartbeat is what re-arms the fault event; resolved out of spec rather than
-# restated beside it.
+# Water is the one fault the machine also reports as a reading, `water_enough`:
+# in the MachineInfo status reply (40521, once per connection) and in the
+# water switch frame (40522, on connect and on each change). Both describe one condition, so
+# that reading is what re-arms the fault event; resolved out of spec rather
+# than restated beside it.
 WATER_STATUS = "no_water"
 MACHINE_OK = spec.MACHINE_OK
 
@@ -442,7 +443,7 @@ class XBloomBrewStatusBleSensor(RestoreSensor, SensorEntity):
                     # brew_status is stale — the brew was stopped on the
                     # machine/app, finished without HA seeing RD_ENJOY while the
                     # brew task lingers, or was left stale and this is the first
-                    # heartbeat of a fresh connect (idle machines emit their home
+                    # report of a fresh connect (idle machines emit their home
                     # activity on connect). A home state can't fire mid-brew, so
                     # this clears the phantom "brewing"/"grinding" that greys out
                     # the Start button. "done" is left intact (cleared next brew).
@@ -589,7 +590,9 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
 
         @callback
         def _on_event(decoded: dict) -> None:
-            # MachineInfo (40521) heartbeat — continuous water status + extras.
+            # Water switch: the MachineInfo status reply (40521, once per connection,
+            # with extras) and the switch frame (40522, on connect and on each
+            # change).
             if "water_enough" in decoded:
                 self._tank_low = decoded["water_enough"] == 0
                 attrs = dict(self._attr_extra_state_attributes or {})
@@ -663,12 +666,13 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
 
         @callback
         def _release_water_reading() -> None:
-            # Low water is a level the machine reports continuously, and only
-            # while Home Assistant holds the link. Once it stops arriving,
+            # Low water reaches Home Assistant only while it holds the link: in
+            # the status reply and the switch frame (40522) when it connects,
+            # then from the switch frame when the switch changes. Once the link is released,
             # holding the last one asserts a condition nobody can still see —
             # for hours after a brew ended. Dropping it claims no
-            # more than that we stopped looking: an empty tank says so again on
-            # the very next heartbeat, and at the next brew.
+            # more than that we stopped looking: an empty tank says so again in
+            # the next connection's status reply, and at the next brew.
             self._tank_low = False
             if self._attr_native_value == WATER_STATUS:
                 self._attr_native_value = MACHINE_OK
@@ -771,10 +775,11 @@ class XBloomScaleWeightBleSensor(RestoreSensor, SensorEntity):
 # sensor.xbloom_studio_status_updated                                   #
 # --------------------------------------------------------------------- #
 class XBloomLastUpdatedSensor(RestoreSensor, SensorEntity):
-    """Timestamp of the last status heartbeat — the freshness signal.
+    """Timestamp of the last status reply — the freshness signal.
 
-    Stamps ``now`` whenever any connection delivers an RD_MachineInfo heartbeat
-    (a brew, a Connect session, a command's piggyback, or an explicit
+    Stamps ``now`` whenever a connection delivers the RD_MachineInfo status
+    reply, which the machine sends once per handshake (a brew, a Connect
+    session, a command's piggyback, or an explicit
     ``xbloom.refresh_status``). A dashboard shows it as
     "updated N minutes ago" so a reading's age is always visible — the honest
     alternative to a value that silently goes stale.
@@ -803,7 +808,7 @@ class XBloomLastUpdatedSensor(RestoreSensor, SensorEntity):
 
         @callback
         def _on_event(decoded: dict) -> None:
-            # The RD_MachineInfo heartbeat carries the whole machine status;
+            # The RD_MachineInfo status reply carries the whole machine status;
             # the low-water report carries the same switch but nothing else.
             if decoded.get("cmd") == NOTIFY_MACHINE_INFO:
                 self._attr_native_value = dt_util.utcnow()

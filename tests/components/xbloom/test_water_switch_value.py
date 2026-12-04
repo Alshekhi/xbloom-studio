@@ -105,7 +105,7 @@ async def test_the_status_follows_the_switch():
 
 @pytest.mark.asyncio
 async def test_a_water_report_is_not_a_status_sync():
-    """Last Updated marks the heartbeat, which carries the whole status."""
+    """Last Updated marks the status reply, which carries the whole status."""
     sensor = XBloomLastUpdatedSensor(_entry())
     sensor.async_get_last_sensor_data = AsyncMock(return_value=None)
     on_event = await _wired(sensor)

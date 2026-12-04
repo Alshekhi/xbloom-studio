@@ -8,7 +8,7 @@ These sliders are two-way where the machine has a matching physical knob:
 
   * REFLECT — while a Connect session is streaming, the slider mirrors the
     machine: a knob twist (RD_GRINDER_SIZE/SPEED, RD_BREWER_TEMPERATURE)
-    updates the slider, and grind size also syncs from the heartbeat. So the
+    updates the slider, and grind size also syncs from the status reply. So the
     slider shows the machine's live value, not just a stale setpoint.
   * DRIVE — (added separately) moving the slider sends the value to the
     machine over the held session.
@@ -91,7 +91,7 @@ class _XBloomNumberBase(NumberEntity, RestoreEntity):
 
     # REFLECT hooks — subclasses set these to mirror a machine knob.
     _reflect_events: tuple[str, ...] = ()
-    _reflect_signal_field: str | None = None   # heartbeat field, if any
+    _reflect_signal_field: str | None = None   # status reply field, if any
 
     def __init__(self, entry) -> None:
         self._entry = entry
@@ -248,7 +248,7 @@ class XBloomGrindSizeNumber(_XBloomGrinderNumber):
     _attr_native_unit_of_measurement = None
     _attr_icon = "mdi:grain"
     _default_value = 65.0
-    # Grinder size knob (RD_GRINDER_SIZE) + heartbeat (correct on any connection).
+    # Grinder size knob (RD_GRINDER_SIZE) + status reply (correct on any connection).
     _reflect_events = (EV_GRINDER_KNOB,)
     _reflect_signal_field = "grind_size_current"
     _grinder_field = "size"
@@ -268,7 +268,7 @@ class XBloomGrindSpeedNumber(_XBloomGrinderNumber):
     _attr_native_unit_of_measurement = "RPM"
     _attr_icon = "mdi:rotate-right"
     _default_value = 60.0
-    # Grinder speed knob (RD_GRINDER_SPEED). Not in the heartbeat (on-change).
+    # Grinder speed knob (RD_GRINDER_SPEED). Not in the status reply (on-change).
     _reflect_events = (EV_GRINDER_KNOB,)
     _grinder_field = "speed"
     _sibling_entity_id = "number.xbloom_studio_grind_size"
@@ -315,7 +315,7 @@ class XBloomBrewTemperatureNumber(_XBloomNumberBase):
     _attr_native_unit_of_measurement = "°C"
     _attr_icon = "mdi:thermometer"
     _default_value = 93.0
-    # Brewer temperature knob (RD_BREWER_TEMPERATURE). Not in the heartbeat.
+    # Brewer temperature knob (RD_BREWER_TEMPERATURE). Not in the status reply.
     _reflect_events = (EV_BREWER_SETTING,)
 
     def __init__(self, entry) -> None:

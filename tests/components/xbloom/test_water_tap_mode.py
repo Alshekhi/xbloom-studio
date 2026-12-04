@@ -85,7 +85,7 @@ async def test_back_on_the_tank_low_water_is_reported_again():
 
 
 @pytest.mark.asyncio
-async def test_on_the_tap_the_heartbeat_still_updates_its_readings():
+async def test_on_the_tap_the_status_reply_still_updates_its_readings():
     with _registry():
         sensor, on_event, source, _ = await _status()
         source.value = "tap"

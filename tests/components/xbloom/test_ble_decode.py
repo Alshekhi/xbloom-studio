@@ -1,6 +1,6 @@
 """Tests for decode_notification — MachineInfo (40521) status decode.
 
-Verifies the byte offsets of the periodic status heartbeat against the Android
+Verifies the byte offsets of the status reply (sent once per handshake) against the Android
 MachineInfoBleModel parse and the captured traffic it was read from:
 byte 33 = waterEnough, byte 34 = systemStatus, byte 37 = grinder, byte 39 = voltage.
 The conftest injects homeassistant stubs so the library import path resolves.

@@ -239,7 +239,7 @@ class LiveSessionListener(XBloomModeListener):
     def _forward_raw(self, decoded: dict) -> None:
         """Dispatch every decoded notification to the same signal the snapshot /
         brew paths use, so the machine-status sensors and setting selects stay
-        in sync with the machine's heartbeat during a held Connect session — the
+        in sync with the machine during a held Connect session — the
         integration reflects the machine with no exception, not just via
         Refresh status. Runs on the event loop (scheduled by the library)."""
         if self._entry_id is None:

@@ -665,7 +665,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     # ------------------------------------------------------------------ #
     # Shared BLE-event dispatcher (piggyback refresh)                     #
     # Every integration BLE connection passes this as on_event, so the    #
-    # machine's heartbeat + notifications reach the entities on ANY        #
+    # machine's status reply + notifications reach the entities on ANY     #
     # connection (a tare, a grind, a status refresh — not just a brew or  #
     # a Connect session). Any action refreshes the sensors as a side      #
     # effect.                                                             #
@@ -2157,15 +2157,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             _LOGGER.warning("xbloom.ble_disconnect: %s", err)
 
     async def handle_refresh_status(call) -> None:
-        """Briefly open BLE, capture one heartbeat snapshot, then disconnect.
+        """Briefly open BLE, capture the status reply snapshot, then disconnect.
 
         This is Method 1 (snapshot), decoupled from the Connect session: it
         refreshes the machine's status sensors (water, grind size, mode, water
         source, units, voltage, …) on demand — no persistent session required.
         Awaitable, so an automation can call this and *then* act on fresh data.
-        While a Connect session holds the link the readings are streaming over
-        it already, and a second connection would tear it down, so this does
-        nothing then.
+        While a Connect session holds the link a second connection would tear
+        it down, so this does nothing then; the readings are the session's own
+        status reply, sent once when it connected.
         """
         from xbloom.ble import XBloomBleClient
 
@@ -2173,8 +2173,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         if held_session(entry) is not None:
             _LOGGER.info(
-                "xbloom.refresh_status: the Connect session is streaming the "
-                "readings already — not opening a second link",
+                "xbloom.refresh_status: the Connect session holds the link "
+                "already — not opening a second link",
             )
             return
 
@@ -2203,13 +2203,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             ) from err
         if snap is None:
             _LOGGER.warning(
-                "xbloom.refresh_status: connected but no heartbeat captured "
+                "xbloom.refresh_status: connected but no status reply captured "
                 "(FFE2 notify may be unavailable)"
             )
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="no_status",
             )
-        _LOGGER.info("xbloom.refresh_status: ✓ refreshed from heartbeat")
+        _LOGGER.info("xbloom.refresh_status: ✓ refreshed from the status reply")
 
     def _machine(handler):
         """The handler, refused while Machine Control is off."""

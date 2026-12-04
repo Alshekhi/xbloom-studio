@@ -110,7 +110,7 @@ def test_module_sensor_options_come_from_the_spec() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Grind size — event + heartbeat                                              #
+# Grind size — event + status reply                                           #
 # --------------------------------------------------------------------------- #
 def test_grind_size_reads_a_grinder_knob_turn() -> None:
     entity = _make(XBloomGrindSizeSensor)
@@ -129,7 +129,7 @@ def test_grind_size_ignores_unrelated_brewer_settings() -> None:
     ) is None
 
 
-def test_grind_size_also_syncs_from_the_heartbeat() -> None:
+def test_grind_size_also_syncs_from_the_status_reply() -> None:
     """So it is right on any connection, not only during a live knob turn."""
     assert XBloomGrindSizeSensor._signal_field == "grind_size_current"
 

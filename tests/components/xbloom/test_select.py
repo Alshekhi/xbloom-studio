@@ -3,7 +3,7 @@
 These selects expose settings that otherwise exist only as an indicator on the
 machine's own screen, so two things matter:
 the option lists must stay derived from the shared spec (never re-typed), and
-the machine heartbeat must be able to move them without that looking like a
+the machine's status reply must be able to move them without that looking like a
 user edit.
 """
 from __future__ import annotations

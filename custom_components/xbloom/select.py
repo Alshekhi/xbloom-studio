@@ -34,7 +34,7 @@ PARALLEL_UPDATES = 0  # coordinator manages all updates; select is read-only
 EV_BREWER_SETTING = "xbloom_brewer_setting_changed"
 # Module-entered event (live_session.py) — the mode select reflects off it, since
 # the machine's screen tracks Auto/Pro 1:1 and arrives promptly (the 40521
-# heartbeat that carries `mode` is infrequent).
+# status reply that carries `mode` is sent only once per connection).
 EV_MODULE_ENTERED = "xbloom_module_entered"
 # Fired when the mode is changed from HA (dashboard/service) so the announce
 # blueprint can speak it — a commanded 11511 emits no machine screen-event.
@@ -52,7 +52,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
         XBloomLibraryRecipeSelect(coordinator),
         XBloomArchivedRecipeSelect(coordinator),
         # Machine setting selects — pass entry so they can sync their
-        # current value from the machine's heartbeat (signal_event).
+        # current value from the machine's status reply (signal_event).
         XBloomModeSelect(entry),
         XBloomWaterSourceSelect(entry),
         XBloomTempUnitSelect(entry),
@@ -324,12 +324,13 @@ class XBloomRecipeSelect(CoordinatorEntity, SelectEntity):
 # Machine setting selects
 #
 # Each calls a single xbloom.set_* service on change. It now ALSO syncs its
-# current value from the machine's RD_MachineInfo heartbeat (cmd 40521, via
-# signal_event) whenever a connection delivers one — so the select reflects the
-# machine's ACTUAL state, not just "what HA last asked for". Selecting an option
-# updates optimistically and sends the command; the next heartbeat confirms.
+# current value from the machine's RD_MachineInfo status reply (cmd 40521, via
+# signal_event), which the machine sends once per handshake — so the select
+# reflects the machine's ACTUAL state as of the last connection, not just "what
+# HA last asked for". Selecting an option updates optimistically and sends the
+# command; the next connection's status reply confirms.
 # (This supersedes the old "no read-back" stance now that the
-# heartbeat field map is app-confirmed — see ble.decode_notification.)
+# status reply field map is app-confirmed — see ble.decode_notification.)
 # ---------------------------------------------------------------------------
 class _XBloomSettingSelect(SelectEntity, RestoreEntity):
     """Shared base for the machine setting selects."""
@@ -339,9 +340,10 @@ class _XBloomSettingSelect(SelectEntity, RestoreEntity):
     _service_arg: str = ""       # name of the call.data key
     _attr_options: list[str] = []
     _attr_entity_category = None  # default — show in the main UI
-    # Heartbeat field (from ble.decode_notification) this select mirrors. None
-    # for pure-storage selects (e.g. brew pattern) that never read the machine.
-    _heartbeat_key: str | None = None
+    # Status reply field (from ble.decode_notification) this select mirrors.
+    # None for pure-storage selects (e.g. brew pattern) that never read the
+    # machine.
+    _status_key: str | None = None
 
     def __init__(self, entry=None) -> None:
         self._entry = entry
@@ -361,16 +363,16 @@ class _XBloomSettingSelect(SelectEntity, RestoreEntity):
         return self._current_option
 
     async def async_added_to_hass(self) -> None:
-        """Restore the last option, then keep it synced to the machine heartbeat."""
+        """Restore the last option, then keep it synced to the machine's status reply."""
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         if last is not None and last.state in self._attr_options:
             self._current_option = last.state
 
-        if self._heartbeat_key and self._entry is not None:
+        if self._status_key and self._entry is not None:
             @callback
             def _on_event(decoded: dict) -> None:
-                val = decoded.get(self._heartbeat_key)
+                val = decoded.get(self._status_key)
                 if val in self._attr_options and val != self._current_option:
                     self._current_option = val
                     self.async_write_ha_state()
@@ -412,22 +414,23 @@ class XBloomModeSelect(_XBloomSettingSelect):
     _attr_options = list(spec.MODES)
     _service = "set_mode"
     _service_arg = "mode"
-    # Heartbeat (40521) carries the authoritative "auto"/"pro", but it's
-    # infrequent — kept as the backstop. Prompt reflection comes from the module
-    # screen below.
-    _heartbeat_key = "mode"
+    # The status reply (40521) carries the authoritative "auto"/"pro", but it
+    # is sent only once per connection — kept as the backstop. Prompt
+    # reflection comes from the module screen below.
+    _status_key = "mode"
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()   # restore + heartbeat reflect
+        await super().async_added_to_hass()   # restore + status reply reflect
 
         # PROMPT REFLECT: the machine has no async mode notify and the mode-
-        # carrying heartbeat is infrequent, so a machine-side switch (triple-
-        # press the centre knob) wasn't moving this dropdown. The SCREEN tracks
+        # carrying status reply comes only once per connection, so a
+        # machine-side switch (triple-press the centre knob) wasn't moving
+        # this dropdown. The SCREEN tracks
         # the mode 1:1 and is reported at once via xbloom_module_entered: the
         # Auto/EasyMode screen == Auto mode; every Pro screen (home/grinder/
         # brewer/scale) == Pro mode. Reflect that SILENTLY — the module path
         # already speaks the screen, so firing our own announce here would
-        # double it. The heartbeat stays the authoritative backstop.
+        # double it. The status reply stays the authoritative backstop.
         @callback
         def _on_module(event) -> None:
             module = event.data.get("module")
@@ -465,7 +468,7 @@ class XBloomWaterSourceSelect(_XBloomSettingSelect):
     _attr_options = list(spec.WATER_SOURCE_CODES)
     _service = "set_water_source"
     _service_arg = "source"
-    _heartbeat_key = "water_source"  # heartbeat "tank"/"tap"
+    _status_key = "water_source"  # status reply "tank"/"tap"
 
 
 class XBloomTempUnitSelect(_XBloomSettingSelect):
@@ -477,7 +480,7 @@ class XBloomTempUnitSelect(_XBloomSettingSelect):
     _attr_options = list(spec.TEMP_UNIT_CODES)
     _service = "set_temp_unit"
     _service_arg = "unit"
-    _heartbeat_key = "temp_unit"     # heartbeat "c"/"f"
+    _status_key = "temp_unit"     # status reply "c"/"f"
 
 
 class XBloomWeightUnitSelect(_XBloomSettingSelect):
@@ -489,7 +492,7 @@ class XBloomWeightUnitSelect(_XBloomSettingSelect):
     _attr_options = list(spec.WEIGHT_UNIT_CODES)
     _service = "set_weight_unit"
     _service_arg = "unit"
-    _heartbeat_key = "weight_unit"   # heartbeat "g"/"oz"/"ml"
+    _status_key = "weight_unit"   # status reply "g"/"oz"/"ml"
 
 
 class XBloomBrewPatternSelect(_XBloomSettingSelect):

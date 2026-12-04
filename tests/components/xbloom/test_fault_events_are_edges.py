@@ -9,8 +9,9 @@ same dry tank three times — over about seventy seconds — while
 So the event entity fires a fault on the edge into it, and stays quiet while it
 holds. The sensor beside it already works this way; this makes the two agree.
 
-Water re-arms itself from the MachineInfo heartbeat (`water_enough`), which is
-the same self-clearing signal the sensor uses. The rest re-arm when a new brew
+Water re-arms itself from the switch reading (`water_enough`, in the
+MachineInfo status reply and the 40522 switch frame), which is the same
+self-clearing signal the sensor uses. The rest re-arm when a new brew
 starts, which is also when the sensor drops back to `ok`.
 """
 import contextlib
@@ -95,7 +96,7 @@ async def test_water_re_arms_when_the_machine_reports_water_again():
 
 
 @pytest.mark.asyncio
-async def test_a_heartbeat_still_reporting_no_water_does_not_re_arm():
+async def test_a_status_reply_still_reporting_no_water_does_not_re_arm():
     async with _entity() as (ent, on_event, _lifecycle):
         on_event({"cmd": CMD_NO_WATER})
         on_event({"water_enough": 0})

@@ -1,17 +1,18 @@
 """Low water is a live reading, and must not outlive the link that took it.
 
 `sensor.xbloom_studio_machine_status` sat on `no_water` for nine hours after the
-brew that finished normally. The machine reports the water
-level continuously in its MachineInfo heartbeat, but heartbeats only arrive
-while Home Assistant is holding the Bluetooth link, which it releases when the
-brew ends. So the last reading froze, and the dashboard went on asserting a
-condition nobody could still see. The machine is also known to report it
-spuriously, which the freeze then preserves.
+brew that finished normally. The machine reports the water switch in its
+MachineInfo status reply, once per connection, and in the switch frame (40522)
+on connect and when it changes, but both arrive only while Home Assistant is
+holding the Bluetooth link, which it releases when the brew ends. So the last
+reading froze, and the dashboard went on asserting a condition nobody could
+still see. The machine is also known to report it spuriously, which the freeze
+then preserves.
 
 So a water fault ends with the observation: when the brew ends, or when the
-Connect switch releases the link. If the tank really is empty the very next
-heartbeat says so again, and the next brew raises it immediately — nothing is
-lost by not guessing in between.
+Connect switch releases the link. If the tank really is empty the next
+connection's status reply says so again, and the next brew raises it
+immediately — nothing is lost by not guessing in between.
 
 The other faults are not continuous readings. `no_beans` is raised once, and
 staying visible until the next brew starts is the point of it.

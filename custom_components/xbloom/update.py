@@ -6,9 +6,10 @@ presses Install — flashes it over BLE.
 
 Two data sources, mirroring the rest of the integration:
   * **installed_version** — decoded from the machine's BLE ``RD_MachineInfo``
-    heartbeat (``fw_version`` in the dispatched event) whenever Home Assistant
-    is connected to the machine. Persisted across restarts via RestoreEntity so
-    it survives a reload even while disconnected.
+    status reply (40521, sent once per handshake; ``fw_version`` in the
+    dispatched event) each time Home Assistant connects to the machine.
+    Persisted across restarts via RestoreEntity so it survives a reload even
+    while disconnected.
   * **latest_version** — the version the xBloom cloud reports for this serial
     (``tUpToDateFirmwareVersion.thtml``). Cloud is a login-gated feature, so the
     entity is only *available* when logged in.
@@ -105,7 +106,7 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
 
     @property
     def installed_version(self) -> str | None:
-        # Reported by the machine over BLE; None until a heartbeat is seen.
+        # Reported by the machine over BLE; None until a status reply is seen.
         return self._entry.runtime_data.installed_fw_version
 
     @property
@@ -167,7 +168,7 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
             self.async_write_ha_state()
 
     def _on_ble_event(self, decoded: dict) -> None:
-        """Capture the firmware version from the machine's BLE heartbeat."""
+        """Capture the firmware version from the machine's BLE status reply."""
         version = decoded.get("fw_version")
         if not version or version == self._entry.runtime_data.installed_fw_version:
             return
@@ -261,7 +262,7 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
             self._attr_update_percentage = None
             self.async_write_ha_state()
 
-        # Optimistic; the machine's next heartbeat confirms the real version.
+        # Optimistic; the next connection's status reply confirms the real version.
         self._entry.runtime_data.installed_fw_version = target
         _LOGGER.info(
             "xbloom firmware: flash to %s completed. The xBloom cloud still shows "
