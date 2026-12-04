@@ -280,10 +280,36 @@ async def test_frames_outside_a_brew_change_nothing(stage) -> None:
 
 
 async def test_brewing_begins_as_pouring(stage) -> None:
-    # Brew Status turns brewing on the first pour, which may land first.
+    # Brew Status turns brewing on the first pour, whose change may land
+    # before the frame itself.
     stage.brew_started()
     stage.status("brewing")
+    stage.pour(0)
     assert stage.state == "pouring"
+    assert stage.attrs["pour"] == 1
+
+
+async def test_a_pour_before_the_brew_is_not_its_first(stage) -> None:
+    # A standalone pour on the brewer screen leaves Brew Status idle; a brew
+    # without the grinder then turns brewing before its own first pour.
+    stage.pour(2)
+    stage.frame(40502)
+    stage.brew_started()
+    stage.status("brewing")
+    assert stage.state == "idle"
+    stage.pour(0)
+    assert stage.attrs["pour"] == 1
+
+
+async def test_a_brew_without_the_grinder_pours_on_its_first_pour(stage) -> None:
+    # Without the grinder Brew Status turns brewing on the brew's start
+    # frame, a moment before any water: nothing is pouring yet.
+    stage.brew_started()
+    stage.status("brewing")
+    assert stage.state == "idle"
+    stage.pour(0)
+    assert stage.state == "pouring"
+    assert stage.attrs["pour"] == 1
 
 
 async def test_the_first_pour_heard_before_brewing_still_counts(stage) -> None:

@@ -503,8 +503,12 @@ async def test_bypass_water_is_not_counted_since_none_is_sent(bypass):
 CMD_RECIPE_BREW_START = 40502
 
 
-async def _ended_with(frames, stopped_by_machine_home=False):
-    """Run a brew through `frames`; return what the preparer was told."""
+async def _ended_with(frames, stopped_by_machine_home=False, data=None, grinds=None):
+    """Run a brew through `frames`; return what the preparer was told.
+
+    `grinds`, when given, collects what the brew said of its grinder while it
+    ran and once it had ended.
+    """
     _FakeBle.enjoy = False
     hass = _make_hass()
     entry = _Entry()
@@ -515,11 +519,15 @@ async def _ended_with(frames, stopped_by_machine_home=False):
          patch("custom_components.xbloom.BREW_STOP_GRACE_S", 0.01):
         handlers = await _setup_and_get_handlers(hass, entry)
         entry.runtime_data.preparer.async_brew_ended = lambda used: told.append(used)
-        await handlers["start_brew"](MagicMock(data={}))
+        await handlers["start_brew"](MagicMock(data=data or {}))
         await asyncio.sleep(0)
         for frame in frames:
             await _FakeBle.instances[0].on_event(frame)
+        if grinds is not None:
+            grinds.append(entry.runtime_data.brew_grinds)
         await asyncio.wait_for(entry.tasks[0], timeout=2.0)
+        if grinds is not None:
+            grinds.append(entry.runtime_data.brew_grinds)
     return told
 
 
@@ -549,3 +557,17 @@ async def test_a_brew_stopped_at_the_machine_seconds_into_grinding_used_none():
         {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_HOME},
     ])
     assert told == [False]
+
+
+async def test_a_brew_without_the_grinder_stopped_before_pouring_used_none():
+    # Its start frame is no grind, however long it runs before the stop.
+    grinds: list = []
+    with patch("custom_components.xbloom.GROUND_MIN_S", 0.0):
+        told = await _ended_with([
+            {"cmd": CMD_RECIPE_BREW_START},
+            {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_BREWING},
+            {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_HOME},
+        ], data={"use_preground": True}, grinds=grinds)
+    assert told == [False]
+    # Brew Status reads it while the brew runs; nothing is left once it ends.
+    assert grinds == [False, None]

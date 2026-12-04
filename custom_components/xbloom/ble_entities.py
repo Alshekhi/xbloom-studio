@@ -96,6 +96,16 @@ async def send_live_frame(entry, frame: bytes, *, guarded: bool = True) -> bool:
     return await listener.send_live(frame)
 
 
+def brew_skips_grinder(entry) -> bool:
+    """Whether the brew starting is one Home Assistant sent without the grinder.
+
+    The machine opens every recipe brew with the same frame (40502), grinding
+    or not, so only the recipe can say. False when it is not known: a recipe
+    from one of the machine's own slots.
+    """
+    return getattr(getattr(entry, "runtime_data", None), "brew_grinds", None) is False
+
+
 def held_session(entry):
     """The Connect session holding the BLE link, or None.
 
@@ -380,6 +390,12 @@ class XBloomBrewStatusBleSensor(RestoreSensor, SensorEntity):
     def device_info(self) -> DeviceInfo:
         return _device_info(self._entry.entry_id)
 
+    def _brew_opening(self) -> str:
+        """The state a brew opens in: grinding, or brewing when it skips the
+        grinder — a "grinding" there would end a second later in a pour, and
+        read as grinding done."""
+        return "brewing" if brew_skips_grinder(self._entry) else "grinding"
+
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         if (last := await self.async_get_last_sensor_data()) is not None:
@@ -434,9 +450,9 @@ class XBloomBrewStatusBleSensor(RestoreSensor, SensorEntity):
                 elif act == ACTIVITY_BREWING and self._attr_native_value == "idle":
                     # Fallback: if we missed CMD_RECIPE_BREW_START, at least
                     # show something is happening.
-                    new_state = "grinding"
+                    new_state = self._brew_opening()
             elif cmd == CMD_RECIPE_BREW_START:
-                new_state = "grinding"
+                new_state = self._brew_opening()
             elif (fault := spec.FAULTS.get(cmd)) and fault[0] in BREW_STOPPING_FAULTS:
                 # The machine has given up on this brew, so none is in
                 # progress any more.

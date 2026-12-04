@@ -29,7 +29,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .ble_entities import CMD_BLOOM, CMD_BREW_END, _device_info, signal_event
+from .ble_entities import (
+    CMD_BLOOM,
+    CMD_BREW_END,
+    CMD_RECIPE_BREW_START,
+    _device_info,
+    signal_event,
+)
 from .const import DOMAIN
 from xbloom import spec
 from xbloom.ble import NOTIFY_WATER_VOLUME
@@ -172,7 +178,9 @@ class XBloomBrewStageSensor(SensorEntity):
             status = new.state if new is not None else None
             self._brewing = status == "brewing"
             if self._brewing:
-                if self._attr_native_value in _FOLLOWED:
+                # A brew without the grinder turns brewing on its start frame,
+                # ahead of its first pour; that pour's frame sets pouring.
+                if self._attr_native_value in _FOLLOWED and self._heard_pour is not None:
                     self._set("pouring", self._heard_pour)
                 return
             if status in _FOLLOWED:
@@ -193,6 +201,10 @@ class XBloomBrewStageSensor(SensorEntity):
         @callback
         def _on_frame(decoded: dict) -> None:
             cmd = decoded.get("cmd")
+            if cmd == CMD_RECIPE_BREW_START:
+                # A pour heard before this brew (a standalone pour on the
+                # brewer screen) is not its first.
+                self._heard_pour = None
             if cmd == CMD_BLOOM and "pour_index" in decoded:
                 self._heard_pour = int(decoded["pour_index"]) + 1
             if not self._brewing:
