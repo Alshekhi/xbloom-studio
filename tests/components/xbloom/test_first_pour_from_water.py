@@ -19,7 +19,7 @@ from .test_brew_completion_contract import (
 
 BLOOM_1 = {"cmd": 40510, "pour_index": 0}
 BLOOM_2 = {"cmd": 40510, "pour_index": 1}
-GRIND = {"cmd": 40502}
+START = {"cmd": 40502}
 
 
 def _water(ml):
@@ -54,28 +54,28 @@ async def _brew(*frames):
 
 
 async def test_water_before_any_pour_frame_is_the_first_pour():
-    seen = await _brew(GRIND, _water(0.0), _water(3.9), _water(4.7), BLOOM_2)
-    assert seen == [GRIND, _water(0.0), BLOOM_1, _water(3.9), _water(4.7), BLOOM_2]
+    seen = await _brew(START, _water(0.0), _water(3.9), _water(4.7), BLOOM_2)
+    assert seen == [START, _water(0.0), BLOOM_1, _water(3.9), _water(4.7), BLOOM_2]
 
 
 async def test_the_first_pour_frame_arriving_late_is_not_passed_on_twice():
-    seen = await _brew(GRIND, _water(3.9), BLOOM_1, _water(8.0))
-    assert seen == [GRIND, BLOOM_1, _water(3.9), _water(8.0)]
+    seen = await _brew(START, _water(3.9), BLOOM_1, _water(8.0))
+    assert seen == [START, BLOOM_1, _water(3.9), _water(8.0)]
 
 
 async def test_a_first_pour_frame_heard_adds_nothing():
-    seen = await _brew(GRIND, BLOOM_1, _water(3.9), BLOOM_2)
-    assert seen == [GRIND, BLOOM_1, _water(3.9), BLOOM_2]
+    seen = await _brew(START, BLOOM_1, _water(3.9), BLOOM_2)
+    assert seen == [START, BLOOM_1, _water(3.9), BLOOM_2]
 
 
 async def test_any_pour_frame_heard_first_adds_nothing():
-    seen = await _brew(GRIND, BLOOM_2, _water(80.0))
-    assert seen == [GRIND, BLOOM_2, _water(80.0)]
+    seen = await _brew(START, BLOOM_2, _water(80.0))
+    assert seen == [START, BLOOM_2, _water(80.0)]
 
 
 async def test_no_water_poured_is_no_pour():
-    seen = await _brew(GRIND, _water(0.0), {"cmd": 40523})
-    assert seen == [GRIND, _water(0.0), {"cmd": 40523}]
+    seen = await _brew(START, _water(0.0), {"cmd": 40523})
+    assert seen == [START, _water(0.0), {"cmd": 40523}]
 
 
 # A brew over the held Connect session: the session passes its frames on.
@@ -102,10 +102,10 @@ async def test_a_brew_over_the_session_is_told_the_first_pour_by_the_water():
     with patch("custom_components.xbloom.ble_entities.async_dispatcher_connect",
                MagicMock(return_value=MagicMock())):
         async with brew:
-            seen = _forwarded(listener, GRIND, _water(3.9), BLOOM_1, BLOOM_2)
-    assert seen == [GRIND, BLOOM_1, _water(3.9), BLOOM_2]
+            seen = _forwarded(listener, START, _water(3.9), BLOOM_1, BLOOM_2)
+    assert seen == [START, BLOOM_1, _water(3.9), BLOOM_2]
     assert listener.frame_filter is None
 
 
 def test_the_session_passes_frames_on_as_they_are_with_no_brew():
-    assert _forwarded(_listener(), GRIND, _water(3.9)) == [GRIND, _water(3.9)]
+    assert _forwarded(_listener(), START, _water(3.9)) == [START, _water(3.9)]

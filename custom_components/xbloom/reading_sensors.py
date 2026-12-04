@@ -47,7 +47,7 @@ from .ble_entities import (
     ACTIVITY_HOME_STATES,
     CMD_BLOOM,
     CMD_ENJOY,
-    CMD_GRINDER_START,
+    CMD_RECIPE_BREW_START,
     CMD_MACHINE_ACTIVITY,
     _device_info,
     module_screen_after,
@@ -300,7 +300,7 @@ class XBloomCurrentPourSensor(SensorEntity):
             if decoded.get("cmd") == CMD_BLOOM and "pour_index" in decoded:
                 self._attr_native_value = int(decoded["pour_index"]) + 1
                 self.async_write_ha_state()
-            elif decoded.get("cmd") in (CMD_GRINDER_START, CMD_ENJOY) or brew_over(decoded):
+            elif decoded.get("cmd") in (CMD_RECIPE_BREW_START, CMD_ENJOY) or brew_over(decoded):
                 # A brew beginning has poured nothing yet; one that is over —
                 # ENJOY included, for a brew no Home Assistant brew follows —
                 # leaves no pour standing.
@@ -418,7 +418,7 @@ class XBloomBrewTimeSensor(SensorEntity):
             cmd = decoded.get("cmd")
             if cmd == CMD_BLOOM and self._first_pour is None:
                 self._start()
-            elif cmd in (CMD_ENJOY, CMD_GRINDER_START) or brew_over(decoded):
+            elif cmd in (CMD_ENJOY, CMD_RECIPE_BREW_START) or brew_over(decoded):
                 # The machine's own end, or the next brew beginning: a brew
                 # started at the machine runs no Home Assistant brew task, so
                 # no "ended" follows it.
@@ -514,7 +514,7 @@ class XBloomWaterPouredSensor(SensorEntity):
                 self._counting = True
             elif cmd == NOTIFY_WATER_VOLUME and self._counting and "water_ml" in decoded:
                 self._set(round(float(decoded["water_ml"])))
-            elif cmd == CMD_GRINDER_START:
+            elif cmd == CMD_RECIPE_BREW_START:
                 # The next brew beginning: what it pours is counted afresh.
                 self._counting = False
                 self._set(None)

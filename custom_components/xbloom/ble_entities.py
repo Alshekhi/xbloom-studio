@@ -231,7 +231,10 @@ async def send_brewer_pattern_live(entry, pattern_byte: int) -> bool:
 CMD_MACHINE_ACTIVITY = 8023
 CMD_WEIGHT_2         = 20501
 CMD_WEIGHT_ALT       = 10507
-CMD_GRINDER_START    = 40502
+# RD_BREWER_COFFEE_START: a recipe brew starting, the same frame with the
+# grinder or without. It comes with the grind only when the brew grinds, so it
+# is no sign that the grinder runs (brew_skips_grinder).
+CMD_RECIPE_BREW_START = 40502
 CMD_BREWER_START     = 40506
 CMD_GRINDER_STOP     = 40507
 CMD_BLOOM            = 40510
@@ -274,7 +277,7 @@ WATER_FAULT_EVENT = next(
 # 34 = brewing active (fires at recipe start, even while grinder runs)
 # 36 = brew done / cooldown
 # (16 = grinding complete — reported but not acted on; brew_status uses the
-#  40502/40507 grinder cmds for the grinding->brewing transition instead.)
+#  brew start (40502) and the first pour (40510) instead.)
 ACTIVITY_HOME_STATES = (1, 65)   # Pro home, Auto/Easy home
 ACTIVITY_MODULE_SCREENS = (2, 3, 4, 5)   # grinder, brewer, scale (4/5)
 
@@ -429,10 +432,10 @@ class XBloomBrewStatusBleSensor(RestoreSensor, SensorEntity):
                     # the Start button. "done" is left intact (cleared next brew).
                     new_state = "idle"
                 elif act == ACTIVITY_BREWING and self._attr_native_value == "idle":
-                    # Fallback: if we missed CMD_GRINDER_START, at least
+                    # Fallback: if we missed CMD_RECIPE_BREW_START, at least
                     # show something is happening.
                     new_state = "grinding"
-            elif cmd == CMD_GRINDER_START:
+            elif cmd == CMD_RECIPE_BREW_START:
                 new_state = "grinding"
             elif (fault := spec.FAULTS.get(cmd)) and fault[0] in BREW_STOPPING_FAULTS:
                 # The machine has given up on this brew, so none is in
@@ -834,7 +837,9 @@ class XBloomBrewEventBleEntity(EventEntity):
 
     # cmd → granular event name
     _CMD_TO_GRANULAR = {
-        CMD_GRINDER_START: "grinder_started",
+        # A published event type, kept for the automations built on it,
+        # although the frame starts a brew without the grinder too.
+        CMD_RECIPE_BREW_START: "grinder_started",
         CMD_BREWER_START:  "brewer_started",
         CMD_GRINDER_STOP:  "grinder_stopped",
         CMD_BLOOM:         "pour_started",
@@ -931,7 +936,7 @@ class XBloomBrewEventBleEntity(EventEntity):
             elif cmd in (NOTIFY_MACHINE_RESUMED, NOTIFY_BREW_RESUMED):
                 self._water_paused = False
 
-            if cmd in (CMD_GRINDER_START, CMD_BREWER_START):
+            if cmd in (CMD_RECIPE_BREW_START, CMD_BREWER_START):
                 self._water_paused = False
                 self._brew_done_fired = False
                 self._first_pour_at = None

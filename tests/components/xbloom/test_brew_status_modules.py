@@ -18,7 +18,7 @@ from custom_components.xbloom.ble_entities import (
     CMD_BLOOM,
     CMD_BREWER_START,
     CMD_ENJOY,
-    CMD_GRINDER_START,
+    CMD_RECIPE_BREW_START,
     CMD_GRINDER_STOP,
     CMD_MACHINE_ACTIVITY,
     XBloomBrewStatusBleSensor,
@@ -81,7 +81,7 @@ async def test_a_standalone_pour_is_not_a_brew():
 @pytest.mark.asyncio
 async def test_a_recipe_started_at_the_machine_is_followed_once_home():
     sensor, on_event, _ = await _sensor()
-    _feed(on_event, _activity(2), _activity(1), {"cmd": CMD_GRINDER_START})
+    _feed(on_event, _activity(2), _activity(1), {"cmd": CMD_RECIPE_BREW_START})
     assert sensor._attr_native_value == "grinding"
 
 
@@ -92,7 +92,7 @@ async def test_a_brew_started_by_home_assistant_is_followed_from_any_screen():
     sensor, on_event, on_lifecycle = await _sensor()
     _feed(on_event, _activity(2))
     on_lifecycle("started")
-    _feed(on_event, {"cmd": CMD_GRINDER_START})
+    _feed(on_event, {"cmd": CMD_RECIPE_BREW_START})
     assert sensor._attr_native_value == "grinding"
 
 
@@ -107,7 +107,7 @@ async def test_entering_a_module_screen_clears_a_stale_brew():
 @pytest.mark.asyncio
 async def test_a_recipe_brew_is_unchanged():
     sensor, on_event, _ = await _sensor()
-    _feed(on_event, _activity(1), {"cmd": CMD_GRINDER_START})
+    _feed(on_event, _activity(1), {"cmd": CMD_RECIPE_BREW_START})
     assert sensor._attr_native_value == "grinding"
     # The grinder stopping is not the pouring: only the first pour is.
     _feed(on_event, {"cmd": CMD_BREWER_START}, {"cmd": CMD_GRINDER_STOP}, _activity(16))
@@ -143,7 +143,7 @@ async def test_a_grind_then_a_pour_announce_no_brew():
 async def test_a_recipe_brew_still_announces():
     async with _entity() as (ent, on_event, _lifecycle):
         _feed(on_event,
-              _activity(2), _activity(1), {"cmd": CMD_GRINDER_START},
+              _activity(2), _activity(1), {"cmd": CMD_RECIPE_BREW_START},
               {"cmd": CMD_BLOOM, "pour_index": 0}, {"cmd": CMD_ENJOY})
         assert fired(ent, "brew_started") == ["brew_started"]
         assert fired(ent, "brew_done") == ["brew_done"]
@@ -157,7 +157,7 @@ async def test_a_brew_home_assistant_starts_announces_from_any_screen():
     async with _entity_with_bus() as (ent, bus, on_event, lifecycle):
         _feed(on_event, _activity(3))
         lifecycle("started")
-        _feed(on_event, {"cmd": CMD_GRINDER_START}, {"cmd": CMD_BLOOM, "pour_index": 0},
+        _feed(on_event, {"cmd": CMD_RECIPE_BREW_START}, {"cmd": CMD_BLOOM, "pour_index": 0},
               {"cmd": CMD_ENJOY})
         bus["xbloom_brew_completed"](MagicMock(data={"outcome": "confirmed"}))
         assert fired(ent, "brew_done") == ["brew_done"]
@@ -194,7 +194,7 @@ async def test_a_grinder_paused_is_not_the_pouring():
     # Assistant (only the command's echo, 40518). Neither is the pouring.
     for frames in ([{"cmd": 9009}, {"cmd": CMD_GRINDER_STOP}], [{"cmd": 40518}, {"cmd": CMD_GRINDER_STOP}]):
         sensor, on_event, _ = await _sensor()
-        _feed(on_event, _activity(31), {"cmd": CMD_GRINDER_START}, _activity(30), _activity(34),
+        _feed(on_event, _activity(31), {"cmd": CMD_RECIPE_BREW_START}, _activity(30), _activity(34),
               *frames, _activity(31))
         assert sensor._attr_native_value == "grinding"
         _feed(on_event, {"cmd": 9011}, _activity(34), {"cmd": CMD_GRINDER_STOP}, _activity(16),

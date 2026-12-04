@@ -20,7 +20,7 @@ import pytest
 
 from custom_components.xbloom.ble_entities import (
     CMD_BLOOM,
-    CMD_GRINDER_START,
+    CMD_RECIPE_BREW_START,
     XBloomBrewEventBleEntity,
     signal_brew_lifecycle,
     signal_event,
@@ -108,7 +108,7 @@ async def test_a_new_brew_re_arms_every_fault():
     """The sensor drops to `ok` when a brew starts; the events follow it."""
     async with _entity() as (ent, on_event, _lifecycle):
         on_event({"cmd": CMD_NO_BEANS})
-        on_event({"cmd": CMD_GRINDER_START})
+        on_event({"cmd": CMD_RECIPE_BREW_START})
         on_event({"cmd": CMD_NO_BEANS})
         assert fired(ent, EVENT_NO_BEANS) == [EVENT_NO_BEANS, EVENT_NO_BEANS]
 

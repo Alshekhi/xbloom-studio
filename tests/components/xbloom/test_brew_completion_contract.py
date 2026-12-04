@@ -500,7 +500,7 @@ async def test_bypass_water_is_not_counted_since_none_is_sent(bypass):
 
 # ── Whether a brew used its coffee, for what happens to the picks after ──────
 
-CMD_GRINDER_START = 40502
+CMD_RECIPE_BREW_START = 40502
 
 
 async def _ended_with(frames, stopped_by_machine_home=False):
@@ -526,14 +526,14 @@ async def _ended_with(frames, stopped_by_machine_home=False):
 async def test_no_beans_after_the_grinder_started_used_no_coffee():
     # The grinder starts, finds nothing, and the machine stops: the recipe and
     # the bag stay picked for another try.
-    told = await _ended_with([{"cmd": CMD_GRINDER_START}, {"cmd": CMD_NO_BEANS}])
+    told = await _ended_with([{"cmd": CMD_RECIPE_BREW_START}, {"cmd": CMD_NO_BEANS}])
     assert told == [False]
 
 
 async def test_a_brew_stopped_at_the_machine_after_grinding_used_its_coffee():
     with patch("custom_components.xbloom.GROUND_MIN_S", 0.0):
         told = await _ended_with([
-            {"cmd": CMD_GRINDER_START},
+            {"cmd": CMD_RECIPE_BREW_START},
             {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_BREWING},
             {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_HOME},
         ])
@@ -543,7 +543,7 @@ async def test_a_brew_stopped_at_the_machine_after_grinding_used_its_coffee():
 async def test_a_brew_stopped_at_the_machine_seconds_into_grinding_used_none():
     # Stopped at the machine three seconds into grinding.
     told = await _ended_with([
-        {"cmd": CMD_GRINDER_START},
+        {"cmd": CMD_RECIPE_BREW_START},
         {"cmd": 40507},
         {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_BREWING},
         {"cmd": CMD_MACHINE_ACTIVITY, "activity": ACTIVITY_HOME},

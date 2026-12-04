@@ -24,7 +24,7 @@ import pytest
 
 from custom_components.xbloom.ble_entities import (
     BREW_STOPPING_FAULTS,
-    CMD_GRINDER_START,
+    CMD_RECIPE_BREW_START,
     CMD_GRINDER_STOP,
     XBloomBrewStatusBleSensor,
     signal_event,
@@ -81,7 +81,7 @@ def test_no_beans_stops_a_brew_and_no_water_does_not():
 @pytest.mark.asyncio
 async def test_a_no_beans_fault_takes_the_brew_out_of_grinding():
     sensor = await _sensor_with_frames(
-        {"cmd": CMD_GRINDER_START}, {"cmd": CMD_NO_BEANS}
+        {"cmd": CMD_RECIPE_BREW_START}, {"cmd": CMD_NO_BEANS}
     )
     assert sensor._attr_native_value == "idle"
 
@@ -90,7 +90,7 @@ async def test_a_no_beans_fault_takes_the_brew_out_of_grinding():
 async def test_the_grinder_stopping_after_no_beans_is_not_the_grind_finishing():
     """The 09-07 sequence exactly — this is what announced a brew that failed."""
     sensor = await _sensor_with_frames(
-        {"cmd": CMD_GRINDER_START},
+        {"cmd": CMD_RECIPE_BREW_START},
         {"cmd": CMD_NO_BEANS},
         {"cmd": CMD_GRINDER_STOP},
     )
@@ -101,7 +101,7 @@ async def test_the_grinder_stopping_after_no_beans_is_not_the_grind_finishing():
 async def test_a_water_fault_leaves_the_brew_running():
     """The 09-13 brew reported no water mid-pour and finished anyway."""
     sensor = await _sensor_with_frames(
-        {"cmd": CMD_GRINDER_START},
+        {"cmd": CMD_RECIPE_BREW_START},
         {"cmd": CMD_GRINDER_STOP},
         {"cmd": 40510, "pour_index": 0},
         {"cmd": CMD_NO_WATER},
@@ -112,6 +112,6 @@ async def test_a_water_fault_leaves_the_brew_running():
 @pytest.mark.asyncio
 async def test_the_brew_still_goes_on_into_the_pouring():
     sensor = await _sensor_with_frames(
-        {"cmd": CMD_GRINDER_START}, {"cmd": CMD_GRINDER_STOP}, {"cmd": 40510, "pour_index": 0},
+        {"cmd": CMD_RECIPE_BREW_START}, {"cmd": CMD_GRINDER_STOP}, {"cmd": 40510, "pour_index": 0},
     )
     assert sensor._attr_native_value == "brewing"

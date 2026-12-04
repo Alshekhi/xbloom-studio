@@ -32,7 +32,7 @@ from custom_components.xbloom.reading_sensors import (
 from xbloom import spec
 
 CMD_BLOOM = 40510
-CMD_GRINDER_START = 40502
+CMD_RECIPE_BREW_START = 40502
 CMD_MACHINE_ACTIVITY = 8023
 
 
@@ -490,7 +490,7 @@ async def test_water_poured_carries_the_recipe_water_of_a_known_brew() -> None:
     handlers = await _wire(entity)
     assert entity.extra_state_attributes == {}
     handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 4, "recipe_water_ml": 500}))
-    handlers.signals[0]({"cmd": CMD_GRINDER_START})
+    handlers.signals[0]({"cmd": CMD_RECIPE_BREW_START})
     handlers.signals[0]({"cmd": CMD_BLOOM, "pour_index": 0})
     handlers.signals[0](_poured(10))
     assert entity.extra_state_attributes == {"recipe_water_ml": 500}

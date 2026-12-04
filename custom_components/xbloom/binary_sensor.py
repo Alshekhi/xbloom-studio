@@ -29,7 +29,7 @@ from .ble_entities import (
     ACTIVITY_HOME_STATES,
     ACTIVITY_RECIPE_READY,
     ACTIVITY_WATER_SHORTAGE,
-    CMD_GRINDER_START,
+    CMD_RECIPE_BREW_START,
     CMD_MACHINE_ACTIVITY,
     _device_info,
     module_screen_after,
@@ -141,7 +141,7 @@ class XBloomBrewPausedSensor(BinarySensorEntity):
     They are still taken when they come, as the screen report can trail them.
 
     The recipe screen also shows a recipe waiting for its start, so only a
-    brew under way counts — from its grinder starting to its end. Anything
+    brew under way counts — from its start to its end. Anything
     that ends the brew, or starts the next, ends the pause with it.
     """
 
@@ -190,7 +190,7 @@ class XBloomBrewPausedSensor(BinarySensorEntity):
                 self._set(False)
                 return
             cmd = decoded.get("cmd")
-            if cmd == CMD_GRINDER_START:
+            if cmd == CMD_RECIPE_BREW_START:
                 self._brew_running = True
                 self._set(False)
             elif cmd == CMD_MACHINE_ACTIVITY:

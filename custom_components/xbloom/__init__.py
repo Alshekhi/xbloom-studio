@@ -178,7 +178,7 @@ MACHINE_START_REPEAT_S = 30.0
 
 # How long a start the machine did not answer is given to show itself. Over a
 # slow link the answer to execute has come after the wait for it ran out, with
-# the grinder starting a second later (2026-10-02): unanswered is not refused.
+# the brew's start frame a second later (2026-10-02): unanswered is not refused.
 EXECUTE_LATE_S = 15.0
 
 # How often Coffee Lab's entities re-read a Notion store. One query every ten
@@ -1027,7 +1027,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CMD_BLOOM,
             CMD_BREW_END,
             CMD_ENJOY,
-            CMD_GRINDER_START,
+            CMD_RECIPE_BREW_START,
             CMD_GRINDER_STOP,
             CMD_MACHINE_ACTIVITY,
             FirstPourFromWater,
@@ -1217,7 +1217,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 stopped_by.setdefault("status", fault[0])
                 fault_stopped.set()
             activity = decoded.get("activity")
-            if decoded.get("cmd") == CMD_GRINDER_START:
+            if decoded.get("cmd") == CMD_RECIPE_BREW_START:
                 grind.setdefault("start", time.monotonic())
             elif decoded.get("cmd") == NOTIFY_GRINDER_PAUSED:
                 # The grinder stopping next is the pause, not the grind done.
@@ -1233,7 +1233,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 decoded.get("cmd"))
             if moment is not None:
                 heard.setdefault(moment, datetime.now(timezone.utc))
-            if decoded.get("cmd") == CMD_GRINDER_START or (
+            if decoded.get("cmd") == CMD_RECIPE_BREW_START or (
                 decoded.get("cmd") == CMD_MACHINE_ACTIVITY and activity == ACTIVITY_BREWING
             ):
                 brew_running.set()
@@ -1546,7 +1546,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     from .ble_entities import (
         ACTIVITY_RECIPE_READY,
         ACTIVITY_WATER_SHORTAGE,
-        CMD_GRINDER_START,
+        CMD_RECIPE_BREW_START,
         CMD_MACHINE_ACTIVITY,
         held_session,
         module_screen_after,
@@ -1565,7 +1565,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     and before == ACTIVITY_RECIPE_READY and not _brew_running()):
                 _refused_for_water()
             return
-        if cmd != CMD_GRINDER_START or _brew_running() or machine_screen["module"]:
+        if cmd != CMD_RECIPE_BREW_START or _brew_running() or machine_screen["module"]:
             return
         # One press can reach here more than once before the brew following
         # it has started running.

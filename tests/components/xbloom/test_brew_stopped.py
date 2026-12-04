@@ -149,7 +149,7 @@ async def test_a_stop_says_whether_the_grinder_had_run(brewing):
     ble = _FakeBle.instances[-1]
     # The grinder ran long enough to grind the dose.
     with patch("custom_components.xbloom.GROUND_MIN_S", 0.0):
-        await ble.on_event(_frame(cmd=40502))       # the grinder starting
+        await ble.on_event(_frame(cmd=40502))       # the brew starting
         await ble.on_event(_frame(ACTIVITY_BREWING))
         await ble.on_event(_frame(HOME))
         await entry.tasks[0]
@@ -162,7 +162,7 @@ async def test_a_stop_seconds_into_grinding_ground_nothing(brewing):
     # takes 26-40 s to grind, so this used no coffee worth counting.
     hass, entry, _h, _r = await brewing()
     ble = _FakeBle.instances[-1]
-    await ble.on_event(_frame(cmd=40502))           # the grinder starting
+    await ble.on_event(_frame(cmd=40502))           # the brew starting
     await ble.on_event(_frame(cmd=40507))           # and stopping at once
     await ble.on_event(_frame(ACTIVITY_BREWING))
     await ble.on_event(_frame(HOME))

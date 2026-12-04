@@ -213,7 +213,8 @@ change and test `trigger.to_state.attributes.event_type`:
 |---|---|---|
 | `brew_started` | the first pour begins | `recipe_name` |
 | `brew_done` | the cup is ready: for a brew Home Assistant started, at its completion; otherwise on the machine's own end signal, or its done screen when that goes unheard | `recipe_name`, `duration_s` (first pour to the end; empty when the first pour went unheard); for a brew Home Assistant started that ended with the water low, `tank_low`, and `water_left_ml` when the switch tripped during it; when its cup has something to notice, `focus` (the sentence); and `notify_target` when it was started with one |
-| `grinder_started` / `grinder_stopped` | the burrs start and stop | |
+| `grinder_started` | a recipe brew starts, with the grinder or without | |
+| `grinder_stopped` | the burrs stop | |
 | `brewer_started` | the brewer takes over | |
 | `pour_started` | each pour begins | `pour_index` (0-based) |
 | `bypass_started` | a bypass pour begins | |
