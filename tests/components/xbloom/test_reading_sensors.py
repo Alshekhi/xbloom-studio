@@ -276,6 +276,65 @@ async def test_pour_sensor_ignores_non_ended_lifecycle_phases() -> None:
     assert entity._attr_native_value == 2
 
 
+@pytest.mark.asyncio
+async def test_pour_sensor_takes_the_pour_caught_up_to_after_a_link_drop() -> None:
+    # The frames of the pours started while the link was down went unheard;
+    # Brew Stage works out from the water which pour it is.
+    entity = _make(XBloomCurrentPourSensor)
+    handlers = await _wire(entity)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 5}))
+    handlers.signals[0]({"cmd": CMD_BLOOM, "pour_index": 1})
+    handlers.signals[2](3)
+    assert entity._attr_native_value == 3
+    assert entity.extra_state_attributes == {"total_pours": 5, "caught_up": True}
+
+
+@pytest.mark.asyncio
+async def test_the_next_heard_pour_is_not_caught_up() -> None:
+    entity = _make(XBloomCurrentPourSensor)
+    handlers = await _wire(entity)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 5}))
+    handlers.signals[2](3)
+    handlers.signals[0]({"cmd": CMD_BLOOM, "pour_index": 3})
+    assert entity._attr_native_value == 4
+    assert entity.extra_state_attributes == {"total_pours": 5}
+
+
+@pytest.mark.asyncio
+async def test_pour_sensor_never_catches_up_backwards() -> None:
+    entity = _make(XBloomCurrentPourSensor)
+    handlers = await _wire(entity)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 5}))
+    handlers.signals[0]({"cmd": CMD_BLOOM, "pour_index": 2})
+    entity.async_write_ha_state.reset_mock()
+    handlers.signals[2](3)
+    handlers.signals[2](2)
+    assert entity._attr_native_value == 3
+    entity.async_write_ha_state.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_new_brew_starts_without_a_caught_up_pour() -> None:
+    entity = _make(XBloomCurrentPourSensor)
+    handlers = await _wire(entity)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 5}))
+    handlers.signals[2](4)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 3}))
+    assert entity._attr_native_value == 0
+    assert entity.extra_state_attributes == {"total_pours": 3}
+
+
+@pytest.mark.asyncio
+async def test_a_caught_up_pour_clears_when_the_brew_ends() -> None:
+    entity = _make(XBloomCurrentPourSensor)
+    handlers = await _wire(entity)
+    handlers[EV_BREW_STARTED](_event(EV_BREW_STARTED, {"total_pours": 5}))
+    handlers.signals[2](4)
+    handlers.signals[1]("ended")
+    assert entity._attr_native_value == 0
+    assert entity.extra_state_attributes == {"total_pours": None}
+
+
 # --------------------------------------------------------------------------- #
 # Recipe card                                                                 #
 # --------------------------------------------------------------------------- #

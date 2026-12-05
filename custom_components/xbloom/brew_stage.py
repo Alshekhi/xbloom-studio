@@ -26,7 +26,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
 from .ble_entities import (
@@ -36,6 +36,7 @@ from .ble_entities import (
     _device_info,
     signal_brew_reconnected,
     signal_event,
+    signal_pour_caught_up,
 )
 from .const import DOMAIN
 from xbloom import spec
@@ -172,6 +173,8 @@ class XBloomBrewStageSensor(SensorEntity):
                     self._set("waiting", number)
                 else:
                     self._set("pouring", number)
+                async_dispatcher_send(
+                    self.hass, signal_pour_caught_up(self._entry.entry_id), number)
                 return
 
     def _set(self, stage: str, pour: int | None, next_pour_at=None) -> None:

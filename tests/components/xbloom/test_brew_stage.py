@@ -471,6 +471,47 @@ async def test_water_at_a_later_pour_s_total_is_its_wait(stage) -> None:
     assert stage.attrs["pour"] == 2
 
 
+async def test_the_pour_caught_up_to_is_handed_to_current_pour(stage) -> None:
+    # Current Pour counts pour frames, and the ones in the gap went unheard.
+    sent = []
+    stage.brew_started()
+    stage.status("grinding")
+    stage.pour(0)
+    stage.status("brewing")
+    stage.reconnected()
+    with patch.object(brew_stage, "async_dispatcher_send",
+                      lambda _hass, signal, pour: sent.append((signal, pour))):
+        stage.water(127.5)
+    assert sent == [("xbloom_pour_caught_up_test_entry", 2)]
+
+
+async def test_water_beyond_the_recipe_hands_no_pour_to_current_pour(stage) -> None:
+    sent = []
+    stage.brew_started()
+    stage.status("grinding")
+    stage.pour(0)
+    stage.status("brewing")
+    stage.reconnected()
+    with patch.object(brew_stage, "async_dispatcher_send",
+                      lambda *args: sent.append(args)):
+        stage.water(10_000.0)
+    assert sent == []
+
+
+async def test_a_heard_brew_hands_no_pour_to_current_pour(stage) -> None:
+    sent = []
+    stage.brew_started()
+    stage.status("grinding")
+    stage.pour(0)
+    stage.status("brewing")
+    with patch.object(brew_stage, "async_dispatcher_send",
+                      lambda *args: sent.append(args)):
+        stage.water(48.0)
+        stage.pour(1)
+        stage.water(127.5)
+    assert sent == []
+
+
 async def test_a_reconnect_left_unused_does_not_carry_into_the_next_brew(stage) -> None:
     stage.brew_started()
     stage.status("brewing")

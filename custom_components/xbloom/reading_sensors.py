@@ -53,6 +53,7 @@ from .ble_entities import (
     module_screen_after,
     signal_brew_lifecycle,
     signal_event,
+    signal_pour_caught_up,
 )
 from xbloom import spec
 from xbloom.ble import NOTIFY_BREW_ABANDONED, NOTIFY_WATER_VOLUME
@@ -255,7 +256,11 @@ class XBloomCurrentPourSensor(SensorEntity):
 
     Live brew progress, not a standing value: starts at 0, advances on each
     RD_BLOOM (``CMD_BLOOM``) notification during the brew, and resets to 0 when
-    the brew ends (``signal_brew_lifecycle`` "ended"). Deliberately NOT a
+    the brew ends (``signal_brew_lifecycle`` "ended"). Back after a link drop it
+    takes the pour Brew Stage works out from the water total
+    (``signal_pour_caught_up``), marked ``caught_up`` until the next pour is
+    heard, since the frames of pours started during the drop never arrive.
+    Deliberately NOT a
     RestoreSensor — a pour number left over after the brew finished (or restored
     across a restart) would misreport a brew that is not running.
     """
@@ -273,6 +278,9 @@ class XBloomCurrentPourSensor(SensorEntity):
         # On a grinder, brewer or scale screen, a bloom frame is a standalone
         # pour's, not a recipe's: see module_screen_after.
         self._on_module_screen = False
+        # The pour was worked out after a link drop, not heard starting: it
+        # may be over by now, so nothing announces it.
+        self._caught_up = False
 
     @property
     def device_info(self):
@@ -280,7 +288,10 @@ class XBloomCurrentPourSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict:
-        return {"total_pours": self._total_pours}
+        attrs: dict = {"total_pours": self._total_pours}
+        if self._caught_up:
+            attrs["caught_up"] = True
+        return attrs
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -290,6 +301,7 @@ class XBloomCurrentPourSensor(SensorEntity):
             self._total_pours = event.data.get("total_pours")
             self._attr_native_value = 0
             self._on_module_screen = False
+            self._caught_up = False
             self.async_write_ha_state()
 
         @callback
@@ -299,6 +311,7 @@ class XBloomCurrentPourSensor(SensorEntity):
                 return
             if decoded.get("cmd") == CMD_BLOOM and "pour_index" in decoded:
                 self._attr_native_value = int(decoded["pour_index"]) + 1
+                self._caught_up = False
                 self.async_write_ha_state()
             elif decoded.get("cmd") in (CMD_RECIPE_BREW_START, CMD_ENJOY) or brew_over(decoded):
                 # A brew beginning has poured nothing yet; one that is over —
@@ -308,6 +321,7 @@ class XBloomCurrentPourSensor(SensorEntity):
                     self._total_pours = None
                 if self._attr_native_value != 0:
                     self._attr_native_value = 0
+                    self._caught_up = False
                     self.async_write_ha_state()
 
         @callback
@@ -316,6 +330,14 @@ class XBloomCurrentPourSensor(SensorEntity):
             if phase == "ended":
                 self._attr_native_value = 0
                 self._total_pours = None
+                self._caught_up = False
+                self.async_write_ha_state()
+
+        @callback
+        def _on_caught_up(pour: int) -> None:
+            if pour > self._attr_native_value:
+                self._attr_native_value = pour
+                self._caught_up = True
                 self.async_write_ha_state()
 
         self.async_on_remove(
@@ -331,6 +353,11 @@ class XBloomCurrentPourSensor(SensorEntity):
                 self.hass,
                 signal_brew_lifecycle(self._entry.entry_id),
                 _on_lifecycle,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, signal_pour_caught_up(self._entry.entry_id), _on_caught_up
             )
         )
 

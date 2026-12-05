@@ -352,9 +352,12 @@ variables:
       {%- endif -%}
     {%- elif trigger.id == 'timeout' -%}
       {%- if lang == 'ar' %}لم تعلن الآلة انتهاء التحضير{% else %}The machine never said the brew finished{% endif -%}
+    {#- A pour worked out after a link drop, not heard starting, may be over
+        by now: it is not announced. -#}
     {%- elif trigger.id == 'pour' and announce_pours
             and trigger.to_state.state | int(0) >= 2
-            and trigger.to_state.state | int(0) > trigger.from_state.state | int(0) -%}
+            and trigger.to_state.state | int(0) > trigger.from_state.state | int(0)
+            and not trigger.to_state.attributes.get('caught_up') -%}
       {%- set n = trigger.to_state.state | int(0) -%}
       {%- set total = trigger.to_state.attributes.get('total_pours') | int(0) -%}
       {%- if lang == 'ar' -%}

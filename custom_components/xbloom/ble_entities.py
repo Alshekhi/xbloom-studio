@@ -70,6 +70,15 @@ def signal_brew_reconnected(entry_id: str) -> str:
     return f"xbloom_brew_reconnected_{entry_id}"
 
 
+def signal_pour_caught_up(entry_id: str) -> str:
+    """Back after a link drop, the pour the water total says the brew is in: its number.
+
+    Brew Stage works it out; Current Pour, which counts pour frames, takes it,
+    since the frames of pours started during the drop never arrive.
+    """
+    return f"xbloom_pour_caught_up_{entry_id}"
+
+
 def signal_water(entry_id: str) -> str:
     """The tank during a brew Home Assistant started.
 

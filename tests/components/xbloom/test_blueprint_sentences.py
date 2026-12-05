@@ -137,3 +137,27 @@ def test_the_rating_question_carries_what_was_to_be_noticed():
                      inputs={"language": "en"})["coffees"]
     assert coffees[0]["focus"] == "The grind is 47 instead of 50: is it less sour?  b"
     assert coffees[1]["focus"] == ""
+
+
+def _pour(to: int, frm: int, total: int = 5, **attrs) -> dict:
+    """A trigger from Current Pour changing from pour `frm` to pour `to`."""
+    return {"id": "pour", "platform": "state",
+            "from_state": {"state": str(frm), "attributes": {"total_pours": total}},
+            "to_state": {"state": str(to), "attributes": {"total_pours": total, **attrs}}}
+
+
+@pytest.mark.parametrize("lang, expected", [
+    ("ar", "الصبة الثالثة من خمس"),
+    ("en", "Pour 3 of 5"),
+])
+def test_a_heard_pour_is_announced(lang, expected):
+    said = render(BREW, _pour(3, 2), inputs={"language": lang, "announce_pours": True})
+    assert said["message"] == expected
+
+
+@pytest.mark.parametrize("lang", ["ar", "en"])
+def test_a_pour_caught_up_after_a_link_drop_says_nothing(lang):
+    # It started while the link was down; by now it may be over.
+    said = render(BREW, _pour(3, 2, caught_up=True),
+                  inputs={"language": lang, "announce_pours": True})
+    assert said["message"].strip() == ""
