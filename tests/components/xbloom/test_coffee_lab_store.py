@@ -152,3 +152,49 @@ async def test_brews_until_a_time_are_cut_before_the_limit():
     got = await store.async_list_brews(since=datetime(2026, 9, 1, tzinfo=timezone.utc),
                                        until=datetime(2026, 9, 10, tzinfo=timezone.utc), limit=2)
     assert [b.brewed_at[:10] for b in got] == ["2026-09-03", "2026-09-02"]
+
+
+async def _watched(**bag):
+    store = await _store()
+    opened = []
+    store.on_opened = opened.append
+    bean = await store.async_add_bean(name="Kenya", status="unopened", **bag)
+    return store, bean, opened
+
+
+async def test_update_to_open_reports_the_bag():
+    store, bean, opened = await _watched()
+    await store.async_update_bean(bean.id, status="open")
+    assert [(b.id, b.status) for b in opened] == [(bean.id, "open")]
+
+
+async def test_counted_brew_opening_reports_the_bag():
+    store, bean, opened = await _watched()
+    await store.async_apply_bean_update(
+        bean.id, remaining_g=230, open_bag=True, finish=False, today="2026-12-07")
+    assert [b.id for b in opened] == [bean.id]
+
+
+async def test_added_open_reports_the_bag():
+    store = await _store()
+    opened = []
+    store.on_opened = opened.append
+    bean = await store.async_add_bean(name="Open", status="open")
+    await store.async_add_bean(name="Sealed", status="unopened")
+    assert [b.id for b in opened] == [bean.id]
+
+
+async def test_editing_an_open_bag_reports_nothing():
+    store, bean, opened = await _watched()
+    await store.async_update_bean(bean.id, status="open")
+    opened.clear()
+    await store.async_update_bean(bean.id, roaster="R")
+    assert opened == []
+
+
+async def test_finishing_reports_nothing():
+    store, bean, opened = await _watched()
+    await store.async_update_bean(bean.id, status="open")
+    opened.clear()
+    await store.async_finish_bag(bean.id, "2026-12-07")
+    assert opened == []

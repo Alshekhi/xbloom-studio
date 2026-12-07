@@ -63,6 +63,10 @@ class CoffeeLabStore(ABC):
     # True for a store that can be changed outside Home Assistant.
     remote = False
 
+    @staticmethod
+    def on_opened(bean: Bean) -> None:
+        """Told of a bag whose status has just become open; replaced by the owner."""
+
     @abstractmethod
     async def async_list_beans(self, *, selectable_only: bool = True) -> list[Bean]:
         """Bags, by default only those that can be brewed from."""
@@ -71,13 +75,32 @@ class CoffeeLabStore(ABC):
     async def async_get_bean(self, bean_id: str) -> Bean:
         """One bag; `UnknownBean` if there is none with this id."""
 
-    @abstractmethod
     async def async_add_bean(self, **values: Any) -> Bean:
         """A new bag, given its fields other than `id`."""
+        bean = await self._async_add_bean(**values)
+        if bean.status == "open":
+            self.on_opened(bean)
+        return bean
+
+    async def async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
+        """Change a bag's fields; `id` cannot change.
+
+        Every change of a bag passes here, so a bag that becomes open is
+        reported here once, whichever way it was opened.
+        """
+        before = await self.async_get_bean(bean_id)
+        bean = await self._async_update_bean(bean_id, **changes)
+        if before.status != "open" and bean.status == "open":
+            self.on_opened(bean)
+        return bean
 
     @abstractmethod
-    async def async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
-        """Change a bag's fields; `id` cannot change."""
+    async def _async_add_bean(self, **values: Any) -> Bean:
+        """Save a new bag."""
+
+    @abstractmethod
+    async def _async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
+        """Save a change to a bag that is known to exist."""
 
     @abstractmethod
     async def async_list_brews(
@@ -172,14 +195,14 @@ class LocalStore(CoffeeLabStore):
         except KeyError:
             raise UnknownBean(bean_id) from None
 
-    async def async_add_bean(self, **values: Any) -> Bean:
+    async def _async_add_bean(self, **values: Any) -> Bean:
         _check_changes(values)
         bean = Bean(id=uuid.uuid4().hex, **values)
         self._beans[bean.id] = bean
         await self._async_save()
         return bean
 
-    async def async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
+    async def _async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
         _check_changes(changes)
         bean = replace(await self.async_get_bean(bean_id), **changes)
         self._beans[bean_id] = bean

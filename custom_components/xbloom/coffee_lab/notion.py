@@ -606,7 +606,7 @@ class NotionStore(CoffeeLabStore):
             raise UnknownBean(bean_id)
         return bean_from_page(page)
 
-    async def async_add_bean(self, **values: Any) -> Bean:
+    async def _async_add_bean(self, **values: Any) -> Bean:
         _check_changes(values)
         props = bean_properties({"status": "unopened", "tracked": False, **values})
         await self._ensure_columns(self._db.beans, props)
@@ -616,9 +616,8 @@ class NotionStore(CoffeeLabStore):
         })
         return bean_from_page(page)
 
-    async def async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
+    async def _async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
         _check_changes(changes)
-        await self.async_get_bean(bean_id)
         props = bean_properties(changes)
         await self._ensure_columns(self._db.beans, props)
         await self._ensure_options(self._db.beans, props)

@@ -624,6 +624,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             hass, tuple(entry.data.get(CONF_BREWERS, DEFAULT_BREWERS)), store
         )
         lab.on_change = lambda: async_dispatcher_send(hass, SIGNAL_COFFEE_LAB_UPDATED)
+        lab.store.on_opened = lambda bean: hass.bus.async_fire(
+            "xbloom_bag_opened", {"bean_id": bean.id, "name": bean.name, "kind": bean.kind},
+        )
         entry.runtime_data.versions = VersionDesk(hass, entry.entry_id, lab, coordinator)
         # The question about a brew names what was changed from the saved recipe.
         lab.recipe_lookup = lambda name: next(
