@@ -638,3 +638,69 @@ async def test_with_no_cup_on_offer_the_refusal_says_so():
     with pytest.raises(HomeAssistantError) as err:
         await cup.async_by_hand()
     assert err.value.translation_key == "todays_cup_none"
+
+
+PICKS_CHANGED = "xbloom_todays_cup_picks_changed"
+
+
+def _picks_events(home):
+    return [c.args[1] for c in home.hass.bus.async_fire.call_args_list if c.args[0] == PICKS_CHANGED]
+
+
+async def _second_bag(lab, name="Valley"):
+    bag = await lab.store.async_add_bean(name=name, status="open", tracked=True,
+                                         remaining_g=200.0, bag_size_g=250.0, opened_on=TODAY)
+    await lab.async_consume(bean_id=bag.id, grams=17, run_id=f"r-{name}", recipe="Daily",
+                            brewed_at=YESTERDAY)
+    return bag
+
+
+async def test_first_refresh_fires_no_picks_event():
+    home = _Home()
+    cup, *_ = await _cup(home)
+    await cup.async_refresh()
+    assert _picks_events(home) == []
+
+
+async def test_a_new_cup_fires_the_picks_event_with_the_cups():
+    home = _Home()
+    cup, lab, bag, _ = await _cup(home)
+    await cup.async_refresh()
+    second = await _second_bag(lab)
+    await cup.async_refresh()
+    events = _picks_events(home)
+    assert len(events) == 1
+    cups = {(c["bag_id"], c["bag"], c["recipe"]) for c in events[0]["cups"]}
+    assert cups == {(bag.id, "Hill Farm", "Daily"), (second.id, "Valley", "Daily")}
+
+
+async def test_the_same_cups_fire_no_picks_event():
+    home = _Home()
+    cup, *_ = await _cup(home)
+    await cup.async_refresh()
+    await cup.async_refresh()
+    assert _picks_events(home) == []
+
+
+async def test_reordered_cups_fire_no_picks_event(monkeypatch):
+    from custom_components.xbloom.coffee_lab import todays_cup_runtime
+    home = _Home()
+    cup, lab, _, _ = await _cup(home)
+    await _second_bag(lab)
+    await cup.async_refresh()
+    real = todays_cup_runtime.candidates
+    monkeypatch.setattr(todays_cup_runtime, "candidates", lambda *a, **k: list(reversed(real(*a, **k))))
+    await cup.async_refresh()
+    assert _picks_events(home) == []
+
+
+async def test_a_cup_no_longer_offered_fires_the_picks_event():
+    home = _Home()
+    cup, lab, _, _ = await _cup(home)
+    second = await _second_bag(lab)
+    await cup.async_refresh()
+    await lab.store.async_finish_bag(second.id, TODAY)
+    await cup.async_refresh()
+    events = _picks_events(home)
+    assert len(events) == 1
+    assert second.id not in {c["bag_id"] for c in events[0]["cups"]}

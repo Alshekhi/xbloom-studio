@@ -40,6 +40,8 @@ from .todays_cup import OwnRecipe, Pick, candidates, due, shows_from
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_TODAYS_CUP = "xbloom_todays_cup"
+# Fired when the set of cups on offer changes.
+EVENT_PICKS_CHANGED = "xbloom_todays_cup_picks_changed"
 BREW_STATUS = "sensor.xbloom_studio_brew_status"
 RECIPE_SELECT = "select.xbloom_studio_recipe"
 DOSE_NUMBER = "number.xbloom_studio_brew_dose"
@@ -84,6 +86,9 @@ class TodaysCup:
         # A coffee recorded since the brews were last read.
         self._last_coffee: datetime | None = None
         self._refreshing = asyncio.Lock()
+        # The cups on offer at the last refresh, as (bag id, recipe); None
+        # before the first, which reports nothing.
+        self._cups: frozenset[tuple[str, str | None]] | None = None
         self._pending: Callable[[], None] | None = None
         self._last_refresh: float | None = None
         self._due: float | None = None
@@ -237,11 +242,21 @@ class TodaysCup:
                 await self.lab.async_keep_todays_cup(chosen=None)
             left = {b.id: b.remaining_g for b in beans}
             self.picks = [self._fit_dose(p, dose, left=left.get(p.bag_id)) for p in picks]
+            self._report_cups()
             self.index = next((i for i, p in enumerate(self.picks) if chosen is not None
                                and (p.bag_id, p.recipe) == chosen), 0)
             self._reset_owed = False
             self._last_refresh = time.monotonic()
             self._changed()
+
+    def _report_cups(self) -> None:
+        """Fire the picks event when the cups on offer differ from the last
+        refresh's; their order alone is not a change."""
+        cups = frozenset((p.bag_id, p.recipe) for p in self.picks)
+        if self._cups is not None and cups != self._cups:
+            self.hass.bus.async_fire(EVENT_PICKS_CHANGED, {"cups": [
+                {"bag_id": p.bag_id, "bag": p.bag, "recipe": p.recipe} for p in self.picks]})
+        self._cups = cups
 
     def _dose(self, drink: str, brews: list, now: datetime) -> float | None:
         """The usual dose for the drink; None for iced with no habit: the recipe's then."""
