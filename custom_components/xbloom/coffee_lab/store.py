@@ -9,6 +9,7 @@ holds the bags, because it protects the subtraction, not the record.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import asdict, fields, replace
@@ -22,6 +23,8 @@ from homeassistant.helpers.storage import Store
 from ..const import DOMAIN
 from .models import SELECTABLE, Bean, Brew, Review
 from .stats import moment
+
+_LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.coffee_lab"
@@ -79,7 +82,7 @@ class CoffeeLabStore(ABC):
         """A new bag, given its fields other than `id`."""
         bean = await self._async_add_bean(**values)
         if bean.status == "open":
-            self.on_opened(bean)
+            self._report_opened(bean)
         return bean
 
     async def async_update_bean(self, bean_id: str, **changes: Any) -> Bean:
@@ -91,8 +94,15 @@ class CoffeeLabStore(ABC):
         before = await self.async_get_bean(bean_id)
         bean = await self._async_update_bean(bean_id, **changes)
         if before.status != "open" and bean.status == "open":
-            self.on_opened(bean)
+            self._report_opened(bean)
         return bean
+
+    def _report_opened(self, bean: Bean) -> None:
+        """Tell `on_opened`; the bag is saved by now, so a failure there is only logged."""
+        try:
+            self.on_opened(bean)
+        except Exception:  # noqa: BLE001 — a listener must not undo a saved change
+            _LOGGER.exception("Coffee Lab: telling of the opened bag %s failed", bean.id)
 
     @abstractmethod
     async def _async_add_bean(self, **values: Any) -> Bean:

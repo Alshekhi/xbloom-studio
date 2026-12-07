@@ -198,3 +198,16 @@ async def test_finishing_reports_nothing():
     opened.clear()
     await store.async_finish_bag(bean.id, "2026-12-07")
     assert opened == []
+
+
+async def test_a_failing_listener_does_not_undo_the_opening():
+    store = await _store()
+
+    def boom(bean):
+        raise RuntimeError("listener failed")
+
+    store.on_opened = boom
+    bean = await store.async_add_bean(name="Kenya", status="unopened")
+    opened = await store.async_update_bean(bean.id, status="open")
+    assert opened.status == "open"
+    assert (await store.async_get_bean(bean.id)).status == "open"
