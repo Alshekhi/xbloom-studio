@@ -39,10 +39,38 @@ def pick(beans, brews, recipes=None, community=None, drink="hot", rules=RULES):
     return candidates(beans, brews, recipes or {}, community or {}, drink, NOW, rules, DOSE)
 
 
-def test_a_liked_bag_beats_one_not_rated():
+def test_a_bag_not_rated_takes_its_turn_after_a_liked_one():
     beans = [opened("a"), opened("b")]
     first = pick(beans, [brew("b", rating=3, days_ago=3)], {"b": own("R1")})[0]
+    assert first.bag_id == "a" and first.reasons[0] == "not_yesterday"
+
+
+def test_a_liked_bag_and_one_not_rated_alternate():
+    beans = [opened("a"), opened("b")]
+    brews = [brew("b", rating=3, days_ago=3), brew("a", days_ago=2), brew("b", days_ago=1)]
+    first = pick(beans, brews, {"b": own("R1")})[0]
+    assert first.bag_id == "a" and first.reasons[0] == "not_yesterday"
+    brews.append(brew("a", "R2", days_ago=0))
+    first = pick(beans, brews, {"b": own("R1")})[0]
+    assert first.bag_id == "b" and first.reasons[0] == "not_yesterday"
+
+
+def test_a_liked_bag_beats_one_not_rated_when_neither_was_brewed_last():
+    # Little left in each, so none needs brewing more to finish in time.
+    beans = [opened("a", left=40), opened("b", left=40), opened("c", left=40)]
+    brews = [brew("b", rating=3, days_ago=3), brew("c", days_ago=1)]
+    first = pick(beans, brews, {"b": own("R1")})[0]
     assert first.bag_id == "b" and first.reasons[0] == "liked"
+
+
+def test_a_coffee_every_recipe_did_not_suit_comes_after_the_others():
+    beans = [opened("a"), opened("b")]
+    brews = [brew("a", rating=1, days_ago=3), brew("b", days_ago=1)]
+    picks = pick(beans, brews)
+    assert [p.bag_id for p in picks] == ["b", "a"]
+    assert picks[0].reasons == ()
+    liked = pick(beans, brews + [brew("b", "R2", rating=3, days_ago=2)])[0]
+    assert liked.bag_id == "b" and liked.reasons[0] == "liked"
 
 
 def test_two_liked_bags_alternate():
@@ -94,8 +122,8 @@ def test_recipes_rotate_between_those_rated_again():
 
 def test_another_walks_every_recipe_of_a_bag_before_the_next_bag():
     picks = pick([opened("a"), opened("b")], [brew("a", rating=3)], {"a": own("R1", "R2"), "b": own("R9")})
-    # R1 was used last with a, so R2 comes first.
-    assert [(p.bag_id, p.recipe) for p in picks] == [("a", "R2"), ("a", "R1"), ("b", "R9")]
+    # a was brewed last, so b first; R1 was used last with a, so R2 before it.
+    assert [(p.bag_id, p.recipe) for p in picks] == [("b", "R9"), ("a", "R2"), ("a", "R1")]
 
 
 def test_with_no_own_recipe_the_community_one():
@@ -127,11 +155,11 @@ def test_no_coffee_bag_no_pick():
 
 
 def test_bags_past_their_best_are_ranked_like_the_others():
-    # Every open bag past its best: still the liked one first, and not the one brewed last.
+    # Every open bag past its best: still not the one brewed last, and the liked one first.
     beans = [opened("plain", days_open=40), opened("a", days_open=45), opened("b", days_open=50)]
     brews = [brew("a", rating=3, days_ago=5), brew("b", rating=3, days_ago=4), brew("a", days_ago=1)]
     picks = pick(beans, brews, {"a": own("R1"), "b": own("R1"), "plain": own("R2", again=False)})
-    assert [p.bag_id for p in picks] == ["b", "a", "plain"]
+    assert [p.bag_id for p in picks] == ["b", "plain", "a"]
     assert picks[0].reasons[0] == "past_best"
 
 

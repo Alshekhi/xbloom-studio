@@ -1,10 +1,12 @@
 """Today's cup: the bag, the recipe and the dose to brew next, and why.
 
 Few bags are kept open (opening.py); among them the best cup wins and it
-changes from day to day. A liked coffee comes first; between coffees liked
-alike, not the one brewed last; a bag that would pass its best before it is
-finished at that pace is brewed more. A bag past its best is offered only when
-nothing else qualifies. With no open bag holding a dose, the sealed bag it is
+changes from day to day. The open coffees take turns — not the one brewed
+last — except one every recipe tried did not suit, which comes after them; a
+coffee not rated yet takes its turn too, or it would never be tried enough to
+be liked. Between coffees that could both come next, a liked one first. A
+bag that would pass its best before it is finished at that pace is brewed
+more. A bag past its best is offered only when nothing else qualifies. With no open bag holding a dose, the sealed bag it is
 time to open.
 
 The recipe: those rated *Keep it like this* with the bag, rotating so the same
@@ -19,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from .liking import LIKED, liking
+from .liking import LIKED, NOT_LIKED, liking
 from .models import Bean, Brew
 from .opening import Opening, _day, fading, holds_a_dose, last_cup_dose, open_next
 from .stats import TEA, made_coffee, moment
@@ -88,18 +90,22 @@ def candidates(
     last = _last_brewed([r for r in brews if r.bean_id in coffee_ids], now)
     newest = max(last, key=last.get) if last else None
     liked = {b.id: liking(b, beans, brews) for b in usable}
-    sharing = max(1, sum(1 for b in fresh if liked[b.id] == LIKED))
+
+    def takes_turns(b: Bean) -> bool:
+        return liked[b.id] != NOT_LIKED
+
+    sharing = max(1, sum(1 for b in fresh if takes_turns(b)))
 
     def use_soon(b: Bean) -> bool:
         opened = _day(b.opened_on)
         if opened is None or not b.tracked or b.remaining_g is None or dose <= 0:
             return False
         days_left = opening.fade_days - (now.date() - opened).days
-        # At the pace of taking turns: the day's coffee shared across the liked bags.
+        # At the pace of taking turns: the day's coffee shared across the bags taking turns.
         return b.remaining_g / ((daily_g or dose) / sharing) > days_left
 
     def rank_key(b: Bean) -> tuple:
-        return (-liked[b.id], not use_soon(b), b.id == newest, b.opened_on or "9999")
+        return (not takes_turns(b), not use_soon(b), b.id == newest, -liked[b.id], b.opened_on or "9999")
 
     ranked = sorted(fresh, key=rank_key)
 
@@ -107,8 +113,8 @@ def candidates(
         if i > 0:
             return ("liked",) if liked[b.id] == LIKED else ()
         other = ranked[1] if len(ranked) > 1 else None
-        if other is not None and liked[b.id] > liked[other.id]:
-            return ("liked",)
+        if other is not None and takes_turns(b) and not takes_turns(other):
+            return ("liked",) if liked[b.id] == LIKED else ()
         if use_soon(b):
             return ("use_soon",)
         if other is not None and other.id == newest:

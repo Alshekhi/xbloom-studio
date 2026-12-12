@@ -269,13 +269,14 @@ dose, with the reasons it was chosen. It is worked out again when Coffee Lab
 changes, when the Drink setting changes, at midnight and when a brew ends —
 not while one runs.
 
-- **The bag**, among the open bags holding a dose: a liked coffee first —
-  liked when any recipe was rated *Keep it like this* with it or the same
-  coffee before, not liked when every recipe tried was rated *Doesn't suit
-  this coffee*, and a **Buy again** yes settles it as liked (a no or a maybe
-  says nothing about taste); between coffees liked
-  alike, not the one brewed last; and a bag that would pass its best before
-  it is finished at that pace is brewed more. A bag past its best only when
+- **The bag**, among the open bags holding a dose: the coffees take turns,
+  not the one brewed last, and a coffee not rated yet takes its turn too. A
+  coffee is not liked when every recipe tried was rated *Doesn't suit this
+  coffee*, and comes after the others; it is liked when any recipe was rated
+  *Keep it like this* with it or the same coffee before, and a **Buy again**
+  yes settles it as liked (a no or a maybe says nothing about taste). Between
+  coffees that could both come next, a liked one first; and a bag that would
+  pass its best before it is finished at that pace is brewed more. A bag past its best only when
   nothing else qualifies; with no open bag holding a dose, the sealed bag to
   open next.
 - **The recipe**: those rated *Keep it like this* with the bag, taking turns;
