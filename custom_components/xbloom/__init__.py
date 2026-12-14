@@ -546,16 +546,63 @@ async def _resolve_ble_device(
     address = entry.data.get(CONF_BLE_ADDRESS)
     if address:
         return bluetooth.async_ble_device_from_address(hass, address, connectable=True)
+    wrong = wrong_addresses(hass, entry.entry_id)
     for info in bluetooth.async_discovered_service_info(hass, connectable=True):
-        if info.name == ble_name:
+        if info.name == ble_name and info.address not in wrong:
             remember_address(hass, entry, info.address)
             return info.device
     return None
 
 
+# Addresses a connect found to be some other device, per entry. A Bluetooth
+# proxy can attach the machine's name to a neighbour's advertisements, so the
+# name alone can point at the wrong address. Kept in memory, not saved: a
+# connect misjudged once must not lock the machine out for good.
+_WRONG_ADDRESSES = "xbloom_wrong_addresses"
+
+
+def wrong_addresses(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """Addresses known not to be this entry's machine."""
+    return hass.data.setdefault(_WRONG_ADDRESSES, {}).setdefault(entry_id, set())
+
+
+def forget_wrong_address(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
+    """A connect to `address` found another device: never use it for this machine again.
+
+    A saved address that turned out wrong is dropped, so the next lookup finds
+    the machine by name, and the entry is reloaded so In Range follows the
+    machine instead of the neighbour. Not while a brew is followed: a reload
+    would end the task following it.
+    """
+    wrong_addresses(hass, entry.entry_id).add(address)
+    if entry.data.get(CONF_BLE_ADDRESS) != address:
+        return
+    _LOGGER.warning(
+        "xbloom: %s is not %r — forgetting it and looking the machine up by name",
+        address, entry.data.get(CONF_BLE_NAME),
+    )
+    data = {k: v for k, v in entry.data.items() if k != CONF_BLE_ADDRESS}
+    hass.config_entries.async_update_entry(entry, data=data)
+    runtime = getattr(entry, "runtime_data", None)
+    if getattr(runtime, "following_brew", False) is not True:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+
+def machine_client(hass: HomeAssistant, entry: ConfigEntry, device, **kwargs):
+    """A Bluetooth client for this machine that forgets an address found to be wrong."""
+    from xbloom.ble import XBloomBleClient
+
+    return XBloomBleClient(
+        device, on_wrong_device=lambda address: forget_wrong_address(hass, entry, address),
+        **kwargs,
+    )
+
+
 def remember_address(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
     """Keep the machine's Bluetooth address on its entry (see above)."""
     if entry.data.get(CONF_BLE_ADDRESS) == address:
+        return
+    if address in wrong_addresses(hass, entry.entry_id):
         return
     _LOGGER.info(
         "xbloom: %r is at %s — saved for later lookups",
@@ -1131,7 +1178,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             NOTIFY_MACHINE_RESUMED,
             CommandRefused,
             CommandUnanswered,
-            XBloomBleClient,
         )
 
         from .ble_entities import SessionBrew, held_session
@@ -1412,7 +1458,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if getattr(dropped, "let_go", False):
                 _LOGGER.info("xbloom.start_brew: Connect turned off — no longer following the brew")
                 return None
-            from xbloom.ble import XBloomBleClient
 
             def left() -> float:
                 water_s = min(_water_wait(), WATER_WAIT_MAX_S)
@@ -1427,7 +1472,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     client = None
                     try:
                         if device is not None:
-                            client = XBloomBleClient(device, on_event=_on_reconnected_event)
+                            client = machine_client(hass, entry, device, on_event=_on_reconnected_event)
                             await client.__aenter__()
                             # Before the handshake: the water readings it turns
                             # back on are what re-syncs Brew Stage's pour.
@@ -1550,7 +1595,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 else:
                     _LOGGER.info("xbloom.start_brew: ✓ found device %s", ble_device.address)
                     _LOGGER.info("xbloom.start_brew: opening BLE connection …")
-                    ble_client = XBloomBleClient(ble_device, on_event=_on_event)
+                    ble_client = machine_client(hass, entry, ble_device, on_event=_on_event)
                 async with ble_client:
                     brew_session["client"] = ble_client
                     _LOGGER.info("xbloom.start_brew: ✓ connected, sending brew frames …")
@@ -1829,7 +1874,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         the next start_brew — can get their own connection.
         """
         from xbloom.ble import (
-            CMD_BREW_STOP, CommandRefused, XBloomBleClient, _build_frame,
+            CMD_BREW_STOP, CommandRefused, _build_frame,
         )
 
         from .ble_entities import held_session
@@ -1863,7 +1908,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             raise _not_found(ble_name)
 
         try:
-            ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+            ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
             async with ble_client:
                 await ble_client.send_command("stop_brew", stop_frame)
             _LOGGER.info("xbloom.stop_brew: stop command sent via BLE '%s'", ble_name)
@@ -1890,7 +1935,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         from xbloom.ble import (
             CMD_HANDSHAKE,
             HANDSHAKE_DATA,
-            XBloomBleClient,
             _build_frame,
         )
 
@@ -1918,7 +1962,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         _LOGGER.info("xbloom.ble_connect: opening connection to %s …", ble_name)
         try:
-            ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+            ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
             async with ble_client:
                 _LOGGER.info("xbloom.ble_connect: ✓ connected")
                 handshake = _build_frame(CMD_HANDSHAKE, list(HANDSHAKE_DATA))
@@ -1963,7 +2007,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         held, fall back to the one-shot connect → echo-gated write → disconnect.
         """
         from .ble_entities import send_live_frame
-        from xbloom.ble import XBloomBleClient
 
         # Machine control is checked where each service is registered
         # (`_machine`), so pause, which is always allowed, is not refused here.
@@ -1997,7 +2040,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             raise _not_found(ble_name)
 
         try:
-            ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+            ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
             async with ble_client:
                 confirmed = await ble_client.send_command(label, packet)
             _LOGGER.info(
@@ -2059,7 +2102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         import asyncio as _asyncio
 
         from xbloom.ble import (
-            CommandRefused, XBloomBleClient, packets_grind,
+            CommandRefused, packets_grind,
         )
 
         from .ble_entities import held_session
@@ -2105,7 +2148,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if session is not None:
                 await _grind(session.send_confirmed)
             else:
-                ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+                ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
                 async with ble_client:
                     await _grind(ble_client.send_command)
                     # Small post-stop hold so the machine settles before the
@@ -2127,7 +2170,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         entity had, and poured 120 ml for every request without a word.
         """
         from xbloom.ble import (
-            CommandRefused, XBloomBleClient, build_brewer_standalone_frame,
+            CommandRefused, build_brewer_standalone_frame,
         )
 
         from .ble_entities import held_session
@@ -2189,7 +2232,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if session is not None:
                 confirmed = await session.send_confirmed("brew_standalone", frame)
             else:
-                ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+                ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
                 async with ble_client:
                     confirmed = await ble_client.send_command("brew_standalone", frame)
         except CommandRefused as err:
@@ -2242,7 +2285,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     # ------------------------------------------------------------------ #
     async def handle_write_slot(call) -> None:
         from xbloom.ble import (
-            SLOT_INDEX, CommandRefused, XBloomBleClient, packet_slot_write,
+            SLOT_INDEX, CommandRefused, packet_slot_write,
         )
 
         from .ble_entities import held_session
@@ -2287,7 +2330,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if session is not None:
                 await session.send_confirmed("write_slot", packet)
             else:
-                ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+                ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
                 async with ble_client:
                     await ble_client.send_command("write_slot", packet)
             _LOGGER.info(
@@ -2342,7 +2385,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         or a Connect session already holds it, the handshake goes over that
         link instead: a second connection would tear it down.
         """
-        from xbloom.ble import XBloomBleClient
 
         from .ble_entities import held_session
 
@@ -2389,7 +2431,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         # left the status sensors at their last value, which a caller then read
         # as the machine's state now.
         try:
-            ble_client = XBloomBleClient(ble_device, on_event=_dispatch_ble_event)
+            ble_client = machine_client(hass, entry, ble_device, on_event=_dispatch_ble_event)
             async with ble_client:
                 snap = await ble_client.read_status_snapshot(timeout=4.0)
         except Exception as err:  # noqa: BLE001

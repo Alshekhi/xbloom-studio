@@ -103,3 +103,16 @@ async def test_without_an_address_the_machine_is_recognised_by_name():
     sensor.hass.config_entries.async_update_entry.assert_called_once_with(
         entry, data={CONF_BLE_NAME: BLE_NAME, CONF_BLE_ADDRESS: ADDRESS},
     )
+
+
+@pytest.mark.asyncio
+async def test_a_neighbour_known_not_to_be_the_machine_is_not_followed_by_name():
+    from custom_components.xbloom import wrong_addresses
+
+    bt = _Bluetooth(present=True)
+    sensor, entry = await _added(bt)
+    sensor.hass.data = {}
+    wrong_addresses(sensor.hass, entry.entry_id).add("AA:BB:CC:00:00:99")
+    bt.seen[BLE_NAME](_advert("AA:BB:CC:00:00:99"), None)
+    assert BLE_NAME not in bt.stopped
+    sensor.hass.config_entries.async_update_entry.assert_not_called()

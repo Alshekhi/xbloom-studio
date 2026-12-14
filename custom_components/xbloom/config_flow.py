@@ -22,6 +22,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
+    async_address_present,
     async_discovered_service_info,
 )
 from homeassistant.data_entry_flow import FlowResult
@@ -118,7 +119,11 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not suffix:
             return self.async_abort(reason="not_supported")
 
-        await self.async_set_unique_id(f"xbloom-{suffix}")
+        unique_id = f"xbloom-{suffix}"
+        await self.async_set_unique_id(unique_id)
+        existing = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, unique_id)
+        if existing is not None and self._keep_saved_address(existing, discovery_info.address):
+            return self.async_abort(reason="already_configured")
         # A machine already set up keeps its address current from here.
         self._abort_if_unique_id_configured(
             updates={CONF_BLE_ADDRESS: discovery_info.address},
@@ -128,6 +133,26 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered_address = discovery_info.address
         self.context["title_placeholders"] = {"name": ble_name}
         return await self.async_step_confirm()
+
+    def _keep_saved_address(self, entry, address: str) -> bool:
+        """Whether a rediscovery at `address` leaves the entry's saved address alone.
+
+        A Bluetooth proxy can attach the machine's name to a neighbour's
+        advertisements, so the name turning up elsewhere does not mean the
+        machine moved. An address a connect already found to be another device
+        is never taken, and a saved address still being heard is kept. One
+        that went quiet moves: a machine whose Bluetooth board was replaced
+        keeps its name and gets a new address.
+        """
+        from . import wrong_addresses
+
+        if address in wrong_addresses(self.hass, entry.entry_id):
+            return True
+        saved = entry.data.get(CONF_BLE_ADDRESS)
+        return bool(
+            saved and saved != address
+            and async_address_present(self.hass, saved, connectable=True)
+        )
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None

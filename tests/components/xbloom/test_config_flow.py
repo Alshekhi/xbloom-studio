@@ -334,3 +334,51 @@ async def test_successful_reauth_reloads_the_entry() -> None:
     with _patch_login():
         await flow.async_step_reauth_confirm({"password": "right", "remember": True})
     flow.hass.config_entries.async_reload.assert_awaited_once_with("e1")
+
+
+# A Bluetooth proxy can attach the machine's name to a neighbour's
+# advertisements: the name turning up at another address does not move the
+# machine while its saved address is still heard.
+def _configured(flow, saved="AA:BB:CC:00:00:01"):
+    from homeassistant.components import bluetooth  # noqa: F401
+    entry = MagicMock(entry_id="e1", data={CONF_BLE_ADDRESS: saved})
+    flow.hass.data = {}
+    flow.hass.config_entries.async_entry_for_domain_unique_id.return_value = entry
+    flow.async_abort = MagicMock(return_value={"type": "abort"})
+    return entry
+
+
+@pytest.mark.asyncio
+async def test_a_saved_address_still_heard_is_not_moved_by_rediscovery() -> None:
+    flow = _make_flow()
+    _configured(flow)
+    with patch("custom_components.xbloom.config_flow.async_address_present",
+               MagicMock(return_value=True)):
+        await flow.async_step_bluetooth(_discovery(BLE_NAME, "AA:BB:CC:00:00:99"))
+    flow._abort_if_unique_id_configured.assert_not_called()
+    flow.async_abort.assert_called_once_with(reason="already_configured")
+
+
+@pytest.mark.asyncio
+async def test_a_saved_address_gone_quiet_moves_on_rediscovery() -> None:
+    flow = _make_flow()
+    _configured(flow)
+    with patch("custom_components.xbloom.config_flow.async_address_present",
+               MagicMock(return_value=False)):
+        await flow.async_step_bluetooth(_discovery(BLE_NAME, "AA:BB:CC:00:00:99"))
+    flow._abort_if_unique_id_configured.assert_called_once_with(
+        updates={CONF_BLE_ADDRESS: "AA:BB:CC:00:00:99"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_address_found_to_be_another_device_is_never_taken() -> None:
+    from custom_components.xbloom import wrong_addresses
+
+    flow = _make_flow()
+    entry = _configured(flow, saved=None)
+    wrong_addresses(flow.hass, entry.entry_id).add("AA:BB:CC:00:00:99")
+    with patch("custom_components.xbloom.config_flow.async_address_present",
+               MagicMock(return_value=False)):
+        await flow.async_step_bluetooth(_discovery(BLE_NAME, "AA:BB:CC:00:00:99"))
+    flow._abort_if_unique_id_configured.assert_not_called()

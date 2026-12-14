@@ -113,6 +113,11 @@ class XBloomInRangeSensor(BinarySensorEntity):
     def _on_named(self, service_info, _change) -> None:
         if self._stop_by_name is None:
             return
+        from . import wrong_addresses
+
+        if service_info.address in wrong_addresses(self.hass, self._entry.entry_id):
+            # A neighbour carrying the machine's name: keep listening.
+            return
         self._stop_listening_by_name()
         remember_address(self.hass, self._entry, service_info.address)
         self._follow(service_info.address)

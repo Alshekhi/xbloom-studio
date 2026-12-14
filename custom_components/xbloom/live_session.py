@@ -238,6 +238,7 @@ class LiveSessionListener(XBloomModeListener):
             task_factory=self._make_background_task,
             idle_timeout_s=idle_timeout_s,
             on_raw=self._forward_raw,
+            on_wrong_device=self._wrong_device,
         )
 
     async def start(self) -> None:
@@ -247,6 +248,16 @@ class LiveSessionListener(XBloomModeListener):
     async def stop(self) -> None:
         self.stopped_on_purpose = True
         await super().stop()
+
+    def _wrong_device(self, address: str) -> None:
+        """The session's connect found another device at the saved address."""
+        if self._entry_id is None:
+            return
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        if entry is not None:
+            from . import forget_wrong_address
+
+            forget_wrong_address(self.hass, entry, address)
 
     def _forward_raw(self, decoded: dict) -> None:
         """Dispatch every decoded notification to the same signal the snapshot /
