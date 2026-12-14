@@ -27,6 +27,10 @@ class _Session:
         self.sent: list[str] = []
         self.refuse = refuse or {}
         self.stopped = False
+        self.silent_link_s = None
+
+    def watch_for_silence(self, seconds):
+        self.silent_link_s = seconds
 
     async def send_confirmed(self, name, frame):
         self.sent.append(name)

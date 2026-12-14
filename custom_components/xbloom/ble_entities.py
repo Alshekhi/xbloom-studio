@@ -190,10 +190,16 @@ class SessionBrew:
         )
         # The session passes the brew's frames on through it while it runs.
         self._session.frame_filter = FirstPourFromWater().frames
+        # The machine talks all through a brew, so a link gone silent is gone:
+        # the session ends and the brew reconnects on a link of its own.
+        from xbloom.ble import LINK_SILENT_S
+
+        self._session.watch_for_silence(LINK_SILENT_S)
         return self
 
     async def __aexit__(self, *_exc) -> bool:
         self._session.frame_filter = None
+        self._session.watch_for_silence(None)
         if self._unsub is not None:
             self._unsub()
             self._unsub = None

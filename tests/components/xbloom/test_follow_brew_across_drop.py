@@ -399,3 +399,19 @@ async def test_a_refresh_while_the_brew_sends_its_steps_waits_for_its_reply():
         entry.tasks[0].cancel()
         with pytest.raises(asyncio.CancelledError):
             await entry.tasks[0]
+
+
+async def test_a_brew_over_the_session_watches_it_for_silence_while_it_runs():
+    # The session's link can stay up after the frames stop; a brew over it is
+    # the time the machine is known to be talking, so it asks for the watch.
+    from xbloom.ble import LINK_SILENT_S
+
+    from custom_components.xbloom.ble_entities import SessionBrew
+
+    session = _session()
+    brew = SessionBrew(MagicMock(), "e1", session, AsyncMock())
+    with patch("custom_components.xbloom.ble_entities.async_dispatcher_connect",
+               MagicMock(return_value=MagicMock())):
+        async with brew:
+            assert session._silent_link_s == LINK_SILENT_S
+    assert session._silent_link_s is None
