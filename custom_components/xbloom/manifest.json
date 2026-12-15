@@ -25,7 +25,7 @@
     "xbloom"
   ],
   "requirements": [
-    "xbloom-py==0.6.1"
+    "xbloom-py==0.7.0"
   ],
-  "version": "5.6.0"
+  "version": "5.7.0"
 }
