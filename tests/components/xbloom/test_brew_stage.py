@@ -69,7 +69,8 @@ def test_plan_of_a_recipe_without_pours_is_empty() -> None:
 
 def test_plan_treats_a_missing_pause_as_no_wait() -> None:
     assert pour_plan({"pours": [{"volume_ml": 100}]}) == [
-        {"water_ml": 100.0, "wait_s": 0, "volume_ml": 100.0, "temperature_c": None, "pattern": None}]
+        {"water_ml": 100.0, "wait_s": 0, "volume_ml": 100.0, "temperature_c": None, "pattern": None,
+         "flow_rate": None}]
 
 
 def test_plan_carries_each_pours_volume_temperature_and_pattern():

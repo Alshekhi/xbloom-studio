@@ -13,3 +13,11 @@ def test_the_payload_keeps_its_keys_and_adds_the_brews_settings():
     assert payload["recipe_water_ml"] == 255
     assert payload["settings"] == {"grind": 50.0, "water_ml": 255.0, "ratio": 15.0,
                                    "temperature_c": 92.0, "flow_rate": 3.2, "dose_g": 17.0}
+
+
+def test_each_pour_says_what_it_pours():
+    recipe = {**RECIPE, "pours": [{**RECIPE["pours"][0], "pattern": 3},
+                                  {**RECIPE["pours"][1], "flow_rate": 3.5, "pattern": 1}]}
+    pours = brew_started_payload("R", 2, recipe, {})["pours"]
+    assert [(p["volume_ml"], p["temperature_c"], p["pattern"], p["flow_rate"]) for p in pours] == [
+        (30.0, 92.0, "circular", 3.2), (225.0, 92.0, "centered", 3.5)]

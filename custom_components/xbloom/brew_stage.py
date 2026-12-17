@@ -81,6 +81,7 @@ def pour_plan(recipe: dict) -> list[dict[str, float]]:
             "temperature_c": (
                 float(pour["temperature_c"]) if pour.get("temperature_c") is not None else None),
             "pattern": _pattern_name(pour.get("pattern")),
+            "flow_rate": float(pour["flow_rate"]) if pour.get("flow_rate") is not None else None,
         })
     return plan
 
