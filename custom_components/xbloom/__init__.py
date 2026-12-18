@@ -976,6 +976,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "%s: customizer overrides dose=%s ratio=%s grind=%s",
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
+        if data.get("temperature") is not None:
+            from xbloom.brew_scale import with_first_pour_temperature
+            try:
+                recipe = with_first_pour_temperature(recipe, data["temperature"])
+            except ValueError as err:
+                raise refuse(
+                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
+                ) from err
+            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
         return recipe, recipe_name, saved
 
     async def _prepare_picks(data: dict) -> dict | None:
@@ -2471,6 +2480,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             vol.Optional("dose"): vol.Coerce(float),
             vol.Optional("ratio"): vol.Coerce(float),
             vol.Optional("grind_size"): vol.Coerce(int),
+            vol.Optional("temperature"): vol.Coerce(float),
             # Coffee Lab: the bag this brew's coffee comes from, or none.
             vol.Optional("bean_id"): str,
             vol.Optional("unattributed"): bool,

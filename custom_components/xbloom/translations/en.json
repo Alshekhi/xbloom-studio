@@ -422,7 +422,7 @@
       "pour_count_mismatch": "The pour count must be between 1 and 9 and match the number of pours you entered.",
       "cup_type_invalid": "Choose the Omni dripper, xPod, or Other.",
       "volume_total_mismatch": "The pour volumes must add up to dose × ratio (within 1 ml).",
-      "temp_out_of_range": "Pour temperature must be between 40 and 98 °C.",
+      "temp_out_of_range": "Pour temperature must be whole degrees from 40 to 95, or 20 for RT and 98 for BP.",
       "flow_out_of_range": "Flow rate must be between 3.0 and 3.5 ml/s.",
       "pause_out_of_range": "Pause must be between 0 and 59 seconds.",
       "pattern_invalid": "Pattern must be Centered, Circular, or Spiral.",
@@ -1069,6 +1069,9 @@
     "dose_out_of_range": {
       "message": "That dose can't be brewed in this recipe's cup: {dose} g is outside {min} to {max} g."
     },
+    "temperature_out_of_range": {
+      "message": "Can't brew at {temperature} °C. Use whole degrees from 40 to 95, or 20 for RT and 98 for BP."
+    },
     "machine_not_found": {
       "message": "Home Assistant can't find the xBloom ({name}) over Bluetooth. Make sure it is switched on and in range, then try again."
     },
@@ -1488,7 +1491,7 @@
     },
     "start_brew": {
       "name": "Start Brew",
-      "description": "Brew a recipe on the xBloom Studio. Uses the recipe selected in select.xbloom_studio_recipe unless you pass recipe_name. The dose, ratio, and grind_size fields are optional one-off overrides for this brew only — the saved recipe is left untouched.",
+      "description": "Brew a recipe on the xBloom Studio. Uses the recipe selected in select.xbloom_studio_recipe unless you pass recipe_name. The dose, ratio, grind_size, and temperature fields are optional one-off overrides for this brew only — the saved recipe is left untouched.",
       "fields": {
         "recipe_name": {
           "name": "Recipe name",
@@ -1517,6 +1520,10 @@
         "grind_size": {
           "name": "Grind size override",
           "description": "One-off grind size for this brew only (1–80, lower is finer). Leave blank to use the recipe's own grind size."
+        },
+        "temperature": {
+          "name": "Temperature override (°C)",
+          "description": "One-off water temperature for this brew only: the first pour lands on it and the other pours move by the same amount. 40–95, or 20 for RT and 98 for BP. Leave blank to use the recipe's own temperatures."
         },
         "bean_id": {
           "name": "Bag",
