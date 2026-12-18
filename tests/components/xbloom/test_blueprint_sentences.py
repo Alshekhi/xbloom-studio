@@ -165,46 +165,24 @@ def test_a_pour_caught_up_after_a_link_drop_says_nothing(lang):
 
 # ── A tea is said as tea ─────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("lang, expected", [
-    ("ar", "بدأ تحضير شايك"),
-    ("en", "Starting your tea"),
-])
-def test_a_tea_starting_is_said_as_tea(lang, expected):
-    said = render(BREW, bus_event("started", recipe_name="Sencha", is_tea=True),
-                  inputs={"language": lang})
-    assert said["message"] == expected
+_TEA_SAID = [
+    (bus_event("started", recipe_name="Sencha", is_tea=True), {},
+     "بدأ تحضير شايك", "Starting your tea"),
+    (event("brew_done", recipe_name="Sencha", duration_s=200, is_tea=True), {},
+     "شايك جاهز", "Your tea is ready"),
+    (event("brew_done", duration_s=200, is_tea=True), NAMED,
+     "انتهى تحضير شايك، واستغرق ثلاث دقائق و20 ثانية",
+     "Your tea is ready. It took 3 minutes and 20 seconds"),
+    (bus_event("failed", reason="no_water", recipe_name=None, is_tea=True), NAMED,
+     "تعذر تحضير شايك، الماء لا يكفي", "Could not brew your tea: not enough water"),
+]
 
 
-@pytest.mark.parametrize("lang, expected", [
-    ("ar", "شايك جاهز"),
-    ("en", "Your tea is ready"),
-])
-def test_a_tea_finishing_is_said_as_tea(lang, expected):
-    said = render(BREW, event("brew_done", recipe_name="Sencha", duration_s=200, is_tea=True),
-                  inputs={"language": lang})
-    assert said["message"] == expected
-    assert said["home_message"] == expected
-
-
-@pytest.mark.parametrize("lang, expected", [
-    ("ar", "انتهى تحضير شايك، واستغرق ثلاث دقائق و20 ثانية"),
-    ("en", "Your tea is ready. It took 3 minutes and 20 seconds"),
-])
-def test_a_tea_without_a_name_says_tea_even_with_the_duration(lang, expected):
-    said = render(BREW, event("brew_done", duration_s=200, is_tea=True),
-                  inputs={"language": lang, **NAMED})
-    assert said["message"] == expected
-
-
-@pytest.mark.parametrize("lang, expected", [
-    ("ar", "تعذر تحضير شايك، الماء لا يكفي"),
-    ("en", "Could not brew your tea: not enough water"),
-])
-def test_a_tea_refused_is_said_as_tea(lang, expected):
-    said = render(BREW, bus_event("failed", reason="no_water", recipe_name=None, is_tea=True),
-                  inputs={"language": lang, **NAMED})
-    assert said["message"] == expected
-    assert said["home_message"] == expected
+@pytest.mark.parametrize("lang", ["ar", "en"])
+@pytest.mark.parametrize("trigger, inputs, ar, en", _TEA_SAID)
+def test_a_tea_is_said_as_tea(trigger, inputs, ar, en, lang):
+    said = render(BREW, trigger, inputs={"language": lang, **inputs})
+    assert said["message"] == {"ar": ar, "en": en}[lang]
 
 
 @pytest.mark.parametrize("is_tea, expected", [

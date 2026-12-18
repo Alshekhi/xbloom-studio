@@ -944,24 +944,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return None, recipe_name, None
         saved = recipe
-        if data.get("temperature") is not None:
-            from xbloom.brew_scale import with_first_pour_temperature
-            try:
-                recipe = with_first_pour_temperature(recipe, data["temperature"])
-            except ValueError as err:
-                raise refuse(
-                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
-                ) from err
-            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
-        # A tea brews as saved: xbloom-py sends it with the grinder off and its
-        # water set per pour, so dose, ratio and grind do not apply.
-        if is_tea(recipe):
-            from xbloom.ble import build_brew_frames
-            try:
-                build_brew_frames(recipe)
-            except ValueError as err:
-                raise refuse("tea_water_not_encodable") from err
-            return recipe, recipe_name, saved
 
         # Per-brew grinder override — does NOT modify the stored recipe.
         # Grinder choice: an explicit use_preground wins; otherwise fall back to
@@ -979,9 +961,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         # Brew-customizer overrides (one-off; never saved). Rescale the resolved
         # recipe's pours to the requested dose × ratio and override the grind.
-        _ovr_dose = data.get("dose")
-        _ovr_ratio = data.get("ratio")
-        _ovr_grind = data.get("grind_size")
+        # A tea brews as saved: xbloom-py sends it with the grinder off and its
+        # water set per pour, so dose, ratio and grind do not apply.
+        tea = is_tea(recipe)
+        _ovr_dose = None if tea else data.get("dose")
+        _ovr_ratio = None if tea else data.get("ratio")
+        _ovr_grind = None if tea else data.get("grind_size")
         # A changed dose must suit the cup; the recipe's own dose is the recipe's to keep.
         if _ovr_dose is not None and float(_ovr_dose) != float(recipe.get("dose_g") or -1):
             check_dose(recipe, _ovr_dose)
@@ -999,6 +984,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "%s: customizer overrides dose=%s ratio=%s grind=%s",
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
+        if data.get("temperature") is not None:
+            from xbloom.brew_scale import with_first_pour_temperature
+            try:
+                recipe = with_first_pour_temperature(recipe, data["temperature"])
+            except ValueError as err:
+                raise refuse(
+                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
+                ) from err
+            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
+        if tea:
+            from xbloom.ble import recipe_as_sent
+            if recipe_as_sent(recipe) is None:
+                raise refuse("tea_water_not_encodable")
         return recipe, recipe_name, saved
 
     async def _prepare_picks(data: dict) -> dict | None:

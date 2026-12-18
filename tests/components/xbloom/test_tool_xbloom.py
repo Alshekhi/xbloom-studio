@@ -171,7 +171,6 @@ def _machine(hass):
 async def test_start_brew_reports_started_when_the_machine_takes_it():
     hass = FakeHass(
         responses={"list_recipes": {"recipes": [{"name": "Kenya"}]},
-                   "get_recipe": {"recipe": {"name": "Kenya", "cup_type": 3}},
                    "start_brew": {"run_id": "r1"}},
         on_call=lambda h, svc: svc == "start_brew" and h.fire(
             "xbloom_brew_started", {"recipe_name": "Kenya", "total_pours": 3, "run_id": "r1"}
@@ -526,23 +525,11 @@ async def test_prepare_brew_answers_once_the_machine_is_ready():
             "binary_sensor.xbloom_recipe_ready": "on",
             "number.xbloom_brew_dose": "18.0",
         },
-        responses={"list_recipes": {"recipes": [{"name": "Kenya"}]},
-                   "get_recipe": {"recipe": {"name": "Kenya", "cup_type": 3}}},
+        responses={"list_recipes": {"recipes": [{"name": "Kenya"}]}},
     )
     facts = await ACTIONS["prepare_brew"].run(_machine(hass), {"name": "kenya", "dose": 18.0})
     assert facts["state"] == "ready" and facts["recipe"] == "Kenya" and facts["dose"] == 18.0
     assert ("xbloom", "prepare_brew", {"recipe_name": "Kenya", "dose": 18.0}) in hass.calls
-
-
-@pytest.mark.parametrize("action", ["prepare_brew", "start_brew"])
-async def test_a_tea_refuses_a_dose_it_would_not_get(action):
-    hass = FakeHass(responses={
-        "list_recipes": {"recipes": [{"name": "Sencha"}]},
-        "get_recipe": {"recipe": {"name": "Sencha", "cup_type": 4}},
-    })
-    with pytest.raises(HomeAssistantError, match="tea_brews_as_saved"):
-        await ACTIONS[action].run(_machine(hass), {"name": "sencha", "dose": 4.0})
-    assert not [c for c in hass.calls if c[1] in ("prepare_brew", "start_brew")]
 
 
 async def test_cancel_preparation_takes_the_recipe_back():

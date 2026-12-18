@@ -95,6 +95,17 @@ async def test_brew_done_says_when_it_was_a_tea():
 
 
 @pytest.mark.asyncio
+async def test_a_tea_started_at_the_button_is_done_as_a_tea():
+    # A prepared tea started with the machine's button is not followed, so
+    # ENJOY announces it before its completion does.
+    async with _entity() as (ent, bus, on_event, _on_lifecycle):
+        bus["xbloom_brew_started"](MagicMock(data={"recipe_name": "Sencha", "is_tea": True}))
+        on_event({"cmd": CMD_ENJOY})
+        assert ent._trigger_event.call_args_list[-1].args == (
+            "brew_done", {"recipe_name": "Sencha", "duration_s": None, "is_tea": True})
+
+
+@pytest.mark.asyncio
 async def test_enjoy_then_confirmed_completion_fires_brew_done_once():
     """ENJOY already announced it. The confirmed completion must stay quiet."""
     async with _entity() as (ent, bus, on_event, _on_lifecycle):

@@ -1076,9 +1076,6 @@
     "tea_water_not_encodable": {
       "message": "The machine can't be sent exactly this much water for a tea. Change the total."
     },
-    "tea_brews_as_saved": {
-      "message": "A tea brews as saved: only its temperature can change for one brew."
-    },
     "machine_not_found": {
       "message": "Home Assistant can't find the xBloom ({name}) over Bluetooth. Make sure it is switched on and in range, then try again."
     },

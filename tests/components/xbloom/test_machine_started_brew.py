@@ -162,10 +162,7 @@ async def test_a_prepared_recipe_refused_at_the_button_is_a_failed_start():
 
 
 async def test_a_prepared_tea_refused_at_the_button_says_it_is_a_tea():
-    tea = dict(contract._RECIPE, cup_type=4, dose_g=5, grinder_size_enabled=1,
-               pours=[{"volume_ml": 85, "temperature_c": 98, "pattern": 3,
-                       "flow_rate": 3.5, "pause_s": 90}], pour_count=1)
-    with patch.object(contract, "_RECIPE", tea):
+    with patch.dict(contract._RECIPE, cup_type=4, dose_g=5):
         hass, entry, _handlers, _session, followers, _tasks = await _rig()
         with _machine_in_range():
             await entry.runtime_data.preparer._prepare({})

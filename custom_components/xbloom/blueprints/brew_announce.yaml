@@ -289,12 +289,10 @@ variables:
        if trigger.id == 'done_recipe'
           and trigger.to_state.attributes.get('event_type') == 'brew_done' else '' }}
   focus_line: "{{ ('. ' ~ focus_text) if focus_text else '' }}"
-  # A tea brewed through the tea insert is said as tea. A brew from one of the
-  # machine's own slots is not known to be one, and stays coffee.
+  # A brew from one of the machine's own slots is not known to be a tea.
   tea: >-
-    {{ (trigger.to_state.attributes.get('is_tea') if trigger.id == 'done_recipe'
-        else trigger.event.data.get('is_tea') if trigger.id in ['started', 'failed']
-        else false) == true }}
+    {{ (trigger.to_state.attributes if trigger.id == 'done_recipe' else trigger.event.data
+        if trigger.id in ['started', 'failed'] else {}).get('is_tea') == true }}
   drink: "{{ 'tea' if tea else 'coffee' }}"
   drink_ar: "{{ 'شايك' if tea else 'قهوتك' }}"
   ready: >-
