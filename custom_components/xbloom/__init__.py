@@ -944,8 +944,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return None, recipe_name, None
         saved = recipe
-        # A tea is brewed as saved: there is no grinder to skip, and its water
-        # is set per pour rather than as a dose times a ratio.
+        if data.get("temperature") is not None:
+            from xbloom.brew_scale import with_first_pour_temperature
+            try:
+                recipe = with_first_pour_temperature(recipe, data["temperature"])
+            except ValueError as err:
+                raise refuse(
+                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
+                ) from err
+            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
+        # A tea keeps its grind and pours: there is no grinder to skip, and its
+        # water is set per pour rather than as a dose times a ratio.
         if is_tea(recipe):
             return recipe, recipe_name, saved
 
@@ -985,15 +994,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "%s: customizer overrides dose=%s ratio=%s grind=%s",
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
-        if data.get("temperature") is not None:
-            from xbloom.brew_scale import with_first_pour_temperature
-            try:
-                recipe = with_first_pour_temperature(recipe, data["temperature"])
-            except ValueError as err:
-                raise refuse(
-                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
-                ) from err
-            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
         return recipe, recipe_name, saved
 
     async def _prepare_picks(data: dict) -> dict | None:
@@ -2695,10 +2695,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             fields["pours"] = pours
 
         result = recipe_build.build(fields, apply_brew_defaults=apply_defaults)
-        # Building snaps a recipe onto coffee's grid: a ratio, a dose times
-        # that ratio. A tea has neither.
-        if is_tea(result.recipe):
-            return {"ok": False, "error": "Tea recipes are added with xbloom.add_recipe"}
         payload: dict = {
             "ok": result.ok,
             "recipe": result.recipe,
@@ -2776,8 +2772,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         )
         if recipe is None:
             return {"ok": False, "error": "recipe not found"}
-        if is_tea(recipe):
-            return {"ok": False, "error": "Tea recipes cannot be rescaled"}
         scaled = scale_recipe(
             recipe,
             dose_g=float(call.data["dose"]),

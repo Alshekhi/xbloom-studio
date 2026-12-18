@@ -195,7 +195,9 @@ class BrewPreparer:
             return
         if self._brew_running():
             return
-        self._hass.async_create_task(self.async_brew_ended(True))
+        recipe = self._hass.states.get(RECIPE)
+        tea = recipe is not None and kind_of_cup(recipe.attributes.get("cup_type")) == "tea"
+        self._hass.async_create_task(self.async_brew_ended(not tea))
 
     @callback
     def _on_change(self, event: Event) -> None:

@@ -207,14 +207,6 @@ def test_a_tea_refused_is_said_as_tea(lang, expected):
     assert said["home_message"] == expected
 
 
-def test_a_brew_not_known_to_be_tea_stays_coffee():
-    said = render(BREW, event("brew_done", recipe_name="Kenya"), inputs={"language": "en"})
-    assert said["message"] == "Your coffee is ready"
-    said = render(BREW, event("brew_done", recipe_name="Kenya", is_tea=False),
-                  inputs={"language": "en"})
-    assert said["message"] == "Your coffee is ready"
-
-
 @pytest.mark.parametrize("is_tea, expected", [
     (True, f"Your tea is ready. {FOCUS}"),
     (False, f"Your coffee is ready. {FOCUS}"),

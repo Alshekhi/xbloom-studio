@@ -345,6 +345,18 @@ async def test_a_brew_started_at_the_machine_ends_like_any_other(rig_factory):
     assert (prep.signal_clear_recipe("e1"),) in rig.signals
 
 
+async def test_a_tea_started_at_the_machine_keeps_the_bag(rig_factory):
+    lab = _Lab()
+    rig = rig_factory(lab=lab)
+    await rig.preparer.async_prepare_now()
+    rig.hass.states.get = lambda entity_id: _State(state="Tea", attributes={"cup_type": 4})
+    rig.status("brewing", "done")
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert (prep.signal_clear_recipe("e1"),) in rig.signals
+    assert lab.active_bean_id == "bag-1"
+
+
 async def test_a_home_assistant_brew_reports_its_own_end(rig_factory):
     rig = rig_factory()
     rig.running = True
