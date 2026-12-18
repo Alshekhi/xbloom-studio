@@ -1064,7 +1064,9 @@ class XBloomBrewEventBleEntity(EventEntity):
                  **({"focus": text} if (text := (event.data.get("focus") or {}).get("text"))
                     else {}),
                  **({"notify_target": event.data["notify_target"]}
-                    if event.data.get("notify_target") else {})},
+                    if event.data.get("notify_target") else {}),
+                 # A tea is announced as tea.
+                 **({"is_tea": True} if event.data.get("is_tea") else {})},
             )
             self._first_pour_at = None
             self._last_recipe_name = None

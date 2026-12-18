@@ -73,6 +73,50 @@ async def test_a_tea_ignores_the_coffee_overrides():
     assert sent[0] == _tea()
 
 
+def _brew_events(hass):
+    return {c.args[0]: c.args[1] for c in hass.bus.async_fire.call_args_list
+            if c.args[0].startswith("xbloom_brew_")}
+
+
+async def test_a_tea_says_so_on_its_brew_events():
+    hass, _ = await _start(_tea(), {})
+    events = _brew_events(hass)
+    assert events["xbloom_brew_started"]["is_tea"] is True
+    assert events["xbloom_brew_completed"]["is_tea"] is True
+
+
+async def test_a_coffee_says_nothing_of_tea_on_its_brew_events():
+    coffee = _tea(id="coffee-1", name="Coffee", cup_type=1, dose_g=15)
+    hass, _ = await _start(coffee, {})
+    events = _brew_events(hass)
+    assert "xbloom_brew_completed" in events
+    assert not any("is_tea" in data for data in events.values())
+
+
+class _FailingBle(_RecordingBle):
+    async def brew(self, recipe):
+        raise RuntimeError("no water")
+
+
+async def test_a_tea_that_fails_says_so():
+    hass = _make_hass()
+    entry = _Entry()
+    coord = MagicMock()
+    coord.data = [_tea()]
+    coord.async_config_entry_first_refresh = AsyncMock()
+    with patch("custom_components.xbloom.XBloomCoordinator", return_value=coord), \
+         patch("custom_components.xbloom.XBloomClient", return_value=AsyncMock()), \
+         patch("custom_components.xbloom._resolve_ble_device",
+               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
+         patch("xbloom.ble.XBloomBleClient", _FailingBle):
+        await async_setup_entry(hass, entry)
+        handlers = {c.args[1]: c.args[2] for c in hass.services.async_register.call_args_list
+                    if len(c.args) >= 3}
+        await handlers["start_brew"](MagicMock(data={"recipe_name": "Black tea"}))
+        await entry.tasks[0]
+    assert _brew_events(hass)["xbloom_brew_failed"]["is_tea"] is True
+
+
 async def test_add_recipe_stores_a_tea_by_the_tea_rules(mock_config_entry):
     handlers, coordinator = await _handlers(mock_config_entry)
     res = await handlers["add_recipe"](MagicMock(data={"recipe_json": json.dumps(_tea())}))

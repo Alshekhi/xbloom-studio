@@ -1313,6 +1313,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             _fire_failed("recipe_not_found", data.get("recipe_name"))
             return {"run_id": meta["run_id"]}
+        # Every event of this brew from here on says it is a tea, so what is
+        # announced for it can say tea rather than coffee.
+        if is_tea(recipe):
+            meta["is_tea"] = True
 
         # Set when the machine reports it has stopped brewing. This is the
         # signal that survives when RD_ENJOY does not.

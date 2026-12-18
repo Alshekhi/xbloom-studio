@@ -161,3 +161,69 @@ def test_a_pour_caught_up_after_a_link_drop_says_nothing(lang):
     said = render(BREW, _pour(3, 2, caught_up=True),
                   inputs={"language": lang, "announce_pours": True})
     assert said["message"].strip() == ""
+
+
+# ── A tea is said as tea ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("lang, expected", [
+    ("ar", "بدأ تحضير شايك"),
+    ("en", "Starting your tea"),
+])
+def test_a_tea_starting_is_said_as_tea(lang, expected):
+    said = render(BREW, bus_event("started", recipe_name="Sencha", is_tea=True),
+                  inputs={"language": lang})
+    assert said["message"] == expected
+
+
+@pytest.mark.parametrize("lang, expected", [
+    ("ar", "شايك جاهز"),
+    ("en", "Your tea is ready"),
+])
+def test_a_tea_finishing_is_said_as_tea(lang, expected):
+    said = render(BREW, event("brew_done", recipe_name="Sencha", duration_s=200, is_tea=True),
+                  inputs={"language": lang})
+    assert said["message"] == expected
+    assert said["home_message"] == expected
+
+
+@pytest.mark.parametrize("lang, expected", [
+    ("ar", "انتهى تحضير شايك، واستغرق ثلاث دقائق و20 ثانية"),
+    ("en", "Your tea is ready. It took 3 minutes and 20 seconds"),
+])
+def test_a_tea_without_a_name_says_tea_even_with_the_duration(lang, expected):
+    said = render(BREW, event("brew_done", duration_s=200, is_tea=True),
+                  inputs={"language": lang, **NAMED})
+    assert said["message"] == expected
+
+
+@pytest.mark.parametrize("lang, expected", [
+    ("ar", "تعذر تحضير شايك، الماء لا يكفي"),
+    ("en", "Could not brew your tea: not enough water"),
+])
+def test_a_tea_refused_is_said_as_tea(lang, expected):
+    said = render(BREW, bus_event("failed", reason="no_water", recipe_name=None, is_tea=True),
+                  inputs={"language": lang, **NAMED})
+    assert said["message"] == expected
+    assert said["home_message"] == expected
+
+
+def test_a_brew_not_known_to_be_tea_stays_coffee():
+    said = render(BREW, event("brew_done", recipe_name="Kenya"), inputs={"language": "en"})
+    assert said["message"] == "Your coffee is ready"
+    said = render(BREW, event("brew_done", recipe_name="Kenya", is_tea=False),
+                  inputs={"language": "en"})
+    assert said["message"] == "Your coffee is ready"
+
+
+@pytest.mark.parametrize("is_tea, expected", [
+    (True, f"Your tea is ready. {FOCUS}"),
+    (False, f"Your coffee is ready. {FOCUS}"),
+])
+def test_the_phone_is_told_which_drink_is_ready(is_tea, expected):
+    import jinja2
+    from .blueprint_render import load
+    context = render(BREW, event("brew_done", recipe_name="Sencha", focus=FOCUS, is_tea=is_tea),
+                     inputs={"language": "en"})
+    [step] = [a for a in load(BREW)["action"] if "if" in a]
+    template = step["then"][0]["data"]["message"]
+    assert jinja2.Environment().from_string(template).render(context).strip() == expected

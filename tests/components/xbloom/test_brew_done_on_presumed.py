@@ -85,6 +85,24 @@ async def test_brew_done_carries_the_recipe_name():
 
 
 @pytest.mark.asyncio
+async def test_brew_done_says_when_it_was_a_tea():
+    async with _entity() as (ent, bus, _on_event, _on_lifecycle):
+        bus["xbloom_brew_completed"](
+            MagicMock(data={"outcome": "presumed", "recipe_name": "Sencha", "is_tea": True})
+        )
+        assert ent._trigger_event.call_args_list[-1].args[1]["is_tea"] is True
+
+
+@pytest.mark.asyncio
+async def test_brew_done_of_a_coffee_says_nothing_of_tea():
+    async with _entity() as (ent, bus, _on_event, _on_lifecycle):
+        bus["xbloom_brew_completed"](
+            MagicMock(data={"outcome": "presumed", "recipe_name": "Kenya"})
+        )
+        assert "is_tea" not in ent._trigger_event.call_args_list[-1].args[1]
+
+
+@pytest.mark.asyncio
 async def test_enjoy_then_confirmed_completion_fires_brew_done_once():
     """ENJOY already announced it. The confirmed completion must stay quiet."""
     async with _entity() as (ent, bus, on_event, _on_lifecycle):
