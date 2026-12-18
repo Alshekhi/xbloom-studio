@@ -1093,6 +1093,8 @@ class XBloomBrewEventBleEntity(EventEntity):
             self._followed = phase == "started"
             if phase == "ended":
                 _release_water_latch()
+                # A tea stopped before its end is not the next slot brew.
+                self._last_is_tea = False
             # Reset both latches at the start of each brew
             if phase == "started":
                 self._brew_started_fired = False
