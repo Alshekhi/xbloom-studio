@@ -185,41 +185,15 @@ async def test_frames_without_a_valid_switch_leave_the_reading_alone():
 
 
 @pytest.mark.asyncio
-async def test_a_repeat_on_the_same_link_is_not_a_new_reading():
-    """Within one connection the stamp is when the reading was first seen; a
-    change of level or of frame is a new one."""
+async def test_a_repeat_is_a_fresh_reading():
+    """The stamp says how recently the switch was seen, not when it changed."""
     sensor, on_event, _lifecycle, _bus = await _sensor()
     low = {"cmd": NOTIFY_MACHINE_INFO, "water_enough": 0}
     with patch(_CLOCK, return_value=_READ_AT) as clock:
         on_event(low)
         clock.return_value = _LATER
         on_event(low)
-        assert _reading(sensor) == (True, _READ_AT, NOTIFY_MACHINE_INFO)
-
-        on_event({"cmd": NOTIFY_LACK_OF_WATER, "water_enough": 0})
-        assert _reading(sensor) == (True, _LATER, NOTIFY_LACK_OF_WATER)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("link_lost", [
-    "xbloom_connect_stopped", "xbloom_connect_auto_stopped",
-    "xbloom_connect_failed", "brew_ended",
-])
-async def test_the_first_reading_of_a_new_link_is_new_even_when_it_repeats(link_lost):
-    sensor, on_event, on_lifecycle, bus = await _sensor()
-    low = {"cmd": NOTIFY_LACK_OF_WATER, "water_enough": 0}
-    reconnected_at = _LATER + timedelta(seconds=30)
-    with patch(_CLOCK, return_value=_READ_AT) as clock:
-        on_event(low)
-        if link_lost == "brew_ended":
-            on_lifecycle("ended")
-        else:
-            bus[link_lost](MagicMock())
-        assert _reading(sensor) == (True, _READ_AT, NOTIFY_LACK_OF_WATER)
-
-        clock.return_value = reconnected_at
-        on_event(low)
-        assert _reading(sensor) == (True, reconnected_at, NOTIFY_LACK_OF_WATER)
+    assert _reading(sensor) == (True, _LATER, NOTIFY_MACHINE_INFO)
 
 
 # --- and it does not survive a restart either --------------------------------

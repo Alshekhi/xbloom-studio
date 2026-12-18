@@ -598,29 +598,10 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
         # The switch's last reading, kept on the tap too: the machine reports
         # it only when it moves, and nothing when the source changes.
         self._tank_low = False
-        # Whether the next switch reading is a new observation even when it
-        # repeats the last one: the first of a connection always is.
-        self._awaiting_water_reading = True
 
     @property
     def device_info(self) -> DeviceInfo:
         return _device_info(self._entry.entry_id)
-
-    def _record_water_reading(self, attrs: dict, *, low: bool, cmd) -> None:
-        """Stamp the switch reading in `attrs`, which outlive the status.
-
-        The status drops a water fault once the link is released, so `ok`
-        alone cannot say whether water was read or nobody is looking. These
-        keep the last observation and when and where it was made; a repeat of
-        it within one connection is not a new observation.
-        """
-        same = attrs.get("water_low") == low and attrs.get("water_read_from") == cmd
-        if same and not self._awaiting_water_reading:
-            return
-        self._awaiting_water_reading = False
-        attrs["water_low"] = low
-        attrs["water_read_at"] = dt_util.utcnow().isoformat()
-        attrs["water_read_from"] = cmd
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -650,8 +631,11 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
                 if "voltage" in decoded:
                     attrs["voltage"] = decoded["voltage"]
                 if decoded["water_enough"] in (0, 1):
-                    self._record_water_reading(
-                        attrs, low=self._tank_low, cmd=decoded.get("cmd"))
+                    # Kept after the status drops a fault, so `ok` alone is
+                    # not mistaken for a fresh reading.
+                    attrs["water_low"] = self._tank_low
+                    attrs["water_read_at"] = dt_util.utcnow().isoformat()
+                    attrs["water_read_from"] = decoded.get("cmd")
                 self._attr_extra_state_attributes = attrs
                 if on_tap(self.hass):
                     # The tank is not in use: its switch says nothing about water.
@@ -731,32 +715,23 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
                 self.async_write_ha_state()
 
         @callback
-        def _on_link_lost(_event=None) -> None:
-            # The next connection's first reading is a new observation.
-            self._awaiting_water_reading = True
-
-        @callback
         def _on_lifecycle(phase: str) -> None:
             # A new brew clears any prior fault.
             if phase == "started" and self._attr_native_value != "ok":
                 self._attr_native_value = "ok"
                 self.async_write_ha_state()
             elif phase == "ended":
-                _on_link_lost()
                 _release_water_reading()
 
         @callback
         def _on_connect_stopped(_event) -> None:
             # The Connect switch let the link go; the readings stop with it.
-            _on_link_lost()
             _release_water_reading()
 
         eid = self._entry.entry_id
         self.async_on_remove(
             self.hass.bus.async_listen("xbloom_connect_stopped", _on_connect_stopped)
         )
-        for event_type in ("xbloom_connect_auto_stopped", "xbloom_connect_failed"):
-            self.async_on_remove(self.hass.bus.async_listen(event_type, _on_link_lost))
         self.async_on_remove(
             async_dispatcher_connect(self.hass, signal_event(eid), _on_event)
         )
