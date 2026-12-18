@@ -1879,6 +1879,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         data: dict = {"reason": "no_water", "recipe_name": prepared[1] if prepared else None}
         if prepared is not None:
             data["water_needed_ml"] = round(recipe_water_ml(prepared[0]))
+            if is_tea(prepared[0]):
+                data["is_tea"] = True
         hass.bus.async_fire("xbloom_brew_failed", data)
 
     entry.async_on_unload(
