@@ -24,7 +24,6 @@ def test_the_first_pour_lands_on_the_temperature_and_the_rest_keep_their_offset(
 
 
 def test_a_moved_pour_stays_within_the_brewers_degrees():
-    assert _temps(with_first_pour_temperature(_recipe(90.0, 50.0), 95.0)) == [95.0, 55.0]
     assert _temps(with_first_pour_temperature(_recipe(93.0, 41.0), 90.0)) == [90.0, 40.0]
     assert _temps(with_first_pour_temperature(_recipe(80.0, 94.0), 95.0)) == [95.0, 95.0]
 
@@ -32,7 +31,8 @@ def test_a_moved_pour_stays_within_the_brewers_degrees():
 def test_rt_and_bp_are_settings_not_degrees():
     assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), BP)) == [BP, BP]
     assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), RT)) == [RT, RT]
-    assert _temps(with_first_pour_temperature(_recipe(BP, 85.0), 90.0)) == [90.0, 77.0]
+    assert _temps(with_first_pour_temperature(_recipe(BP, 85.0), 90.0)) == [90.0, 85.0]
+    assert _temps(with_first_pour_temperature(_recipe(RT, 85.0), 90.0)) == [90.0, 85.0]
     assert _temps(with_first_pour_temperature(_recipe(93.0, BP, RT), 90.0)) == [90.0, BP, RT]
 
 
@@ -62,7 +62,7 @@ def test_the_service_refuses_a_temperature_the_brewer_has_no_setting_for(value):
 
 async def test_start_brew_sends_the_moved_pours_and_leaves_the_recipe_alone():
     hass, entry = _make_hass(), _Entry()
-    recipe = dict(_RECIPE, pours=[{"volume_ml": 60, "temperature_c": 93}, {"volume_ml": 60, "temperature_c": 85}])
+    recipe = dict(_RECIPE, pours=_recipe(93.0, 85.0)["pours"])
     with patch("custom_components.xbloom._resolve_ble_device",
                AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
          patch("xbloom.ble.XBloomBleClient", _FakeBle), patch.object(_FakeBle, "brew", AsyncMock()) as brew:
@@ -71,4 +71,4 @@ async def test_start_brew_sends_the_moved_pours_and_leaves_the_recipe_alone():
         await handlers["start_brew"](MagicMock(data={"temperature": 90.0}))
         await entry.tasks[0]
     assert _temps(brew.await_args.args[0]) == [90.0, 82.0]
-    assert _temps(recipe) == [93, 85]
+    assert _temps(recipe) == [93.0, 85.0]

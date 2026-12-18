@@ -480,15 +480,15 @@ def check_dose(recipe: dict, dose: float) -> None:
         raise refuse("dose_out_of_range", dose=f"{float(dose):g}", min=f"{window[0]:g}", max=f"{window[1]:g}")
 
 
-_BREW_TEMP = spec.NumRange(spec.BREW_TEMP_DISPLAY_MIN + 1, spec.BREW_TEMP_DISPLAY_MAX - 1, 1,
-                           spec.field("pour_temperature_c").default, "°C")
+_BREW_DEGREES_C = spec.NumRange(spec.BREW_TEMP_DISPLAY_MIN + 1, spec.BREW_TEMP_DISPLAY_MAX - 1, 1,
+                                spec.field("pour_temperature_c").default, "°C")
 
 
 def with_first_pour_temperature(recipe: dict, temperature: float) -> dict:
-    """`recipe` with its first pour at `temperature` and every other pour moved
-    by the same amount, so a cooler last pour stays cooler. Asking for RT or BP
-    (spec.ROOM_TEMP_C / BOILING_POINT_C) puts every pour on it; a later pour at
-    one keeps it. A moved pour stays within the brewer's 40-95 °C."""
+    """`recipe` with its first pour at `temperature` and every other pour moved by the
+    same amount, so a cooler last pour stays cooler. Asking for RT or BP (spec.ROOM_TEMP_C /
+    BOILING_POINT_C) puts every pour on it; any other pour at one keeps it, and a first pour
+    at one moves no other. A moved pour stays within the brewer's 40-95 °C."""
     pours = recipe.get("pours") or []
     if not pours:
         return recipe
@@ -496,14 +496,14 @@ def with_first_pour_temperature(recipe: dict, temperature: float) -> dict:
 
     def _temp(pour: dict) -> float:
         value = pour.get("temperature_c")
-        return float(value) if value is not None else float(_BREW_TEMP.default)
+        return float(value) if value is not None else float(_BREW_DEGREES_C.default)
 
     if temperature in sentinels:
         moved = [{**pour, "temperature_c": temperature} for pour in pours]
     else:
-        shift = temperature - _temp(pours[0])
+        shift = 0 if _temp(pours[0]) in sentinels else temperature - _temp(pours[0])
         moved = [{**pours[0], "temperature_c": temperature}] + [
-            pour if _temp(pour) in sentinels else {**pour, "temperature_c": _BREW_TEMP.snap(_temp(pour) + shift)}
+            pour if _temp(pour) in sentinels else {**pour, "temperature_c": _BREW_DEGREES_C.snap(_temp(pour) + shift)}
             for pour in pours[1:]
         ]
     return {**recipe, "pours": moved}
@@ -516,13 +516,13 @@ def check_temperature(temperature: float) -> float:
     value = float(temperature)
     if value in (spec.ROOM_TEMP_C, spec.BOILING_POINT_C):
         return value
-    if _BREW_TEMP.min <= value <= _BREW_TEMP.max and value == round(value):
+    if _BREW_DEGREES_C.min <= value <= _BREW_DEGREES_C.max and value == round(value):
         return value
     from .tool_common import refuse
 
     raise refuse(
-        "temperature_out_of_range", temperature=f"{value:g}", min=f"{_BREW_TEMP.min:g}",
-        max=f"{_BREW_TEMP.max:g}", rt=f"{spec.ROOM_TEMP_C:g}", bp=f"{spec.BOILING_POINT_C:g}",
+        "temperature_out_of_range", temperature=f"{value:g}", min=f"{_BREW_DEGREES_C.min:g}",
+        max=f"{_BREW_DEGREES_C.max:g}", rt=f"{spec.ROOM_TEMP_C:g}", bp=f"{spec.BOILING_POINT_C:g}",
     )
 
 
