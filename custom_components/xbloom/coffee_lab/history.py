@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from .lab import XBLOOM_BREWER, CoffeeLab
 from .models import Brew
-from .stats import by_month, by_week, made_coffee, moment
+from .stats import TEA, by_month, by_week, made_coffee, moment
 from ..const import SIGNAL_COFFEE_LAB_HISTORY
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -49,8 +49,9 @@ SERIES = (
     Series("brews_manual", "Manual brews", None, None,
            lambda b: 1.0 if made_coffee(b) and b.brewer != XBLOOM_BREWER else 0.0),
     # Grams count every brew's coffee, a brew stopped after grinding included:
-    # the coffee was used, as in the period totals.
-    Series("coffee_used", "Coffee used", "g", "mass", lambda b: float(b.dose_g or 0)),
+    # the coffee was used, as in the period totals. Tea's grams are tea.
+    Series("coffee_used", "Coffee used", "g", "mass",
+           lambda b: float(b.dose_g or 0) if b.dripper != TEA else 0.0),
     Series("water_brewed", "Water brewed", "mL", "volume", lambda b: float(b.water_ml or 0)),
 )
 

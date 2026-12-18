@@ -40,6 +40,15 @@ def test_a_brew_stopped_after_grinding_used_coffee_but_made_none():
     assert hourly([stopped], BY_KEY["water_brewed"], ZONE) == []
 
 
+def test_a_tea_is_a_brew_but_its_grams_are_not_coffee():
+    at = "2026-09-26T08:10:00+05:00"
+    tea = Brew(id=at, brewed_at=at, recorded_at=at, dose_g=5.0,
+               brewer="xBloom Studio", dripper="Tea", water_ml=300.0)
+    assert hourly([tea], BY_KEY["brews_xbloom"], ZONE) == [(_at(8), 1.0)]
+    assert hourly([tea], BY_KEY["coffee_used"], ZONE) == []
+    assert hourly([tea], BY_KEY["water_brewed"], ZONE) == [(_at(8), 300.0)]
+
+
 def test_a_utc_time_lands_in_the_local_hour():
     assert hourly([_brew("2026-09-26T03:30:00+00:00")], BY_KEY["coffee_used"], ZONE) == [(_at(8), 15.0)]
 
