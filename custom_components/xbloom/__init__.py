@@ -953,9 +953,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     "temperature_out_of_range", temperature=f"{data['temperature']:g}",
                 ) from err
             _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
-        # A tea keeps its grind and pours: there is no grinder to skip, and its
-        # water is set per pour rather than as a dose times a ratio.
+        # A tea brews as saved: xbloom-py sends it with the grinder off and its
+        # water set per pour, so dose, ratio and grind do not apply.
         if is_tea(recipe):
+            from xbloom.ble import build_brew_frames
+            try:
+                build_brew_frames(recipe)
+            except ValueError as err:
+                raise refuse("tea_water_not_encodable") from err
             return recipe, recipe_name, saved
 
         # Per-brew grinder override — does NOT modify the stored recipe.
@@ -1065,7 +1070,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 ),
             ) from err
         brew_session["prepared"] = _prepared_key(session, recipe)
-        entry.runtime_data.brew_grinds = recipe.get("grinder_size_enabled") != 2
+        entry.runtime_data.brew_grinds = (
+            not is_tea(recipe) and recipe.get("grinder_size_enabled") != 2
+        )
         # What the machine's own button would start, for following that brew.
         brew_session["prepared_brew"] = (recipe, recipe_name)
         _LOGGER.info("xbloom.prepare_brew: '%s' prepared, waiting for start", recipe_name)
@@ -1315,7 +1322,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             return {"run_id": meta["run_id"]}
         # Every event of this brew from here on says it is a tea, so what is
         # announced for it can say tea rather than coffee.
-        if is_tea(recipe):
+        tea = is_tea(recipe)
+        if tea:
             meta["is_tea"] = True
 
         # Set when the machine reports it has stopped brewing. This is the
@@ -1337,12 +1345,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         # The brew's start frame times the grind only when the brew grinds:
         # without the grinder it starts the brew alone.
         grind: dict[str, float] = {}
-        grinds = recipe.get("grinder_size_enabled") != 2
+        grinds = not tea and recipe.get("grinder_size_enabled") != 2
 
         def coffee_ground() -> bool:
-            # A tea pours through the insert and grinds nothing: the bag of
-            # coffee picked beside it is still the one to brew next.
-            if is_tea(recipe):
+            if tea:
                 return False
             if "first_pour" in heard:
                 return True
@@ -1671,9 +1677,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 # A fault the machine stops for (no beans) used no coffee even
                 # though the grinder started: it found nothing to grind. A brew
                 # someone stopped after grinding did use its coffee.
-                ending["used"] = not is_tea(recipe) and (
-                    outcome in ("confirmed", "presumed", None)
-                    or (outcome == "cancelled" and coffee_ground())
+                ending["used"] = outcome in ("confirmed", "presumed", None) or (
+                    outcome == "cancelled" and coffee_ground()
                 )
                 _LOGGER.info(
                     "xbloom.start_brew: '%s' over BLE '%s' (%s)",
@@ -1789,7 +1794,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     _send_water(None, {}, None)
                 async_dispatcher_send(hass, signal_brew_lifecycle(entry.entry_id), "ended")
                 if ending["report"]:
-                    hass.async_create_task(preparer.async_brew_ended(ending["used"]))
+                    hass.async_create_task(preparer.async_brew_ended(
+                        ending["used"] and not tea, made_tea=ending["used"] and tea,
+                    ))
 
         # Preempt any still-running (stale/wedged) session now that we're
         # committed to dispatching a new brew. No-op on the normal path.

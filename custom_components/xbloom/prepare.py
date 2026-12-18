@@ -195,9 +195,7 @@ class BrewPreparer:
             return
         if self._brew_running():
             return
-        recipe = self._hass.states.get(RECIPE)
-        tea = recipe is not None and kind_of_cup(recipe.attributes.get("cup_type")) == "tea"
-        self._hass.async_create_task(self.async_brew_ended(not tea))
+        self._hass.async_create_task(self.async_brew_ended(True))
 
     @callback
     def _on_change(self, event: Event) -> None:
@@ -358,14 +356,15 @@ class BrewPreparer:
 
     # ── Ends ────────────────────────────────────────────────────────────────
 
-    async def async_brew_ended(self, used_coffee: bool) -> None:
+    async def async_brew_ended(self, used_coffee: bool, *, made_tea: bool = False) -> None:
         """Unpick after every brew; the bag too once coffee was made or used.
 
         A brew that made no coffee — no beans, a refusal, a stop before
         grinding — keeps the bag, still the right one, and keeps Connect on:
         the next thing is refilling and picking the recipe again, and
         reconnecting would only delay it. Connect is let go after a while if
-        no recipe is picked.
+        no recipe is picked. A finished tea keeps the bag and Taste for the
+        next coffee and lets Connect go at once.
         """
         self._sent = False
         self._sent_info = None
@@ -373,6 +372,7 @@ class BrewPreparer:
         await self._clear_picks(bag=used_coffee)
         if used_coffee:
             reset_taste(self._hass, self._entry)
+        if used_coffee or made_tea:
             await self._release()
         elif self.owns_connect:
             self._cancel_idle_release()

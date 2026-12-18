@@ -652,6 +652,12 @@ async def prepare_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]
     Waits for the outcome: an assistant cannot be told later, so answering
     before the machine does only means being asked again.
     """
+    # A tea brews as saved. Refused rather than dropped, so an assistant never
+    # confirms a dose, ratio or grind the brew will not get.
+    if any(args.get(k) is not None for k in ("dose", "ratio", "grind_size")) and (
+        await _recipe_kind(machine, args) == "tea"
+    ):
+        raise refuse("tea_brews_as_saved")
     data: dict[str, Any] = {}
     if args.get("name"):
         data["recipe_name"] = await _resolve_recipe_name(machine, args["name"])
