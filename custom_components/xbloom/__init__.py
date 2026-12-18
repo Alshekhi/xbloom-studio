@@ -67,6 +67,7 @@ from .prepare import (
 )
 from .tool_common import refuse, require_machine_control
 from .coffee_lab.history import ChartFeed
+from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.services import async_register_lab_services
 from .coordinator import XBloomCoordinator
 from .versions import VersionDesk
@@ -100,6 +101,10 @@ def _describe_errors(errors: dict[str, str]) -> str:
     or REST callers that only surface a single message.
     """
     return "; ".join(f"{field}: {key}" for field, key in sorted(errors.items()))
+
+
+def is_tea(recipe: dict) -> bool:
+    return kind_of_cup(recipe.get("cup_type")) == "tea"
 
 
 def _refused(err) -> HomeAssistantError:
@@ -939,6 +944,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return None, recipe_name, None
         saved = recipe
+        # A tea is brewed as saved: there is no grinder to skip, and its water
+        # is set per pour rather than as a dose times a ratio.
+        if is_tea(recipe):
+            return recipe, recipe_name, saved
 
         # Per-brew grinder override — does NOT modify the stored recipe.
         # Grinder choice: an explicit use_preground wins; otherwise fall back to
@@ -2675,6 +2684,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             fields["pours"] = pours
 
         result = recipe_build.build(fields, apply_brew_defaults=apply_defaults)
+        # Building snaps a recipe onto coffee's grid: a ratio, a dose times
+        # that ratio. A tea has neither.
+        if is_tea(result.recipe):
+            return {"ok": False, "error": "Tea recipes are added with xbloom.add_recipe"}
         payload: dict = {
             "ok": result.ok,
             "recipe": result.recipe,
@@ -2752,6 +2765,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         )
         if recipe is None:
             return {"ok": False, "error": "recipe not found"}
+        if is_tea(recipe):
+            return {"ok": False, "error": "Tea recipes cannot be rescaled"}
         scaled = scale_recipe(
             recipe,
             dose_g=float(call.data["dose"]),

@@ -431,6 +431,7 @@
       "slot_write_failed": "Couldn't write to the machine slot. Make sure the machine is on and in range, then try again, or choose skip.",
       "dose_out_of_range_for_cup": "That dose is outside the cup's range. The Omni dripper takes 5–18 g, Other takes 5–25 g, xPod is fixed at 15 g, and Tea takes 1–5 g.",
       "volume_out_of_range": "Each pour volume must be between 0 and 240 ml.",
+      "tea_brew_too_long": "A tea must finish within 9 minutes, pours and pauses together.",
       "credentials_required": "Enter both your email and password.",
       "cloud_login_failed": "Sign-in failed. Check your xBloom email and password, then try again.",
       "callback_name_invalid": "Use lowercase letters, digits and _.",
