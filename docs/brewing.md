@@ -73,9 +73,11 @@ the bag stays picked. Turning **Connect** off does the same.
 A brew that made coffee unpicks the recipe and the bag, so the next brew
 starts from a fresh pick. A brew that made none — no beans in the grinder, or
 stopped before the grinder had run for 10 seconds — unpicks the recipe and
-keeps the bag, ready to pick again.
+keeps the bag, ready to pick again. A tea unpicks the recipe and keeps the
+bag and Taste for the next coffee.
 
-Connect is turned off after a brew only if picking the recipe turned it on.
+Connect is turned off after a brew, or a finished tea, only if picking the
+recipe turned it on.
 A session you turned on yourself stays on. After a brew that made no coffee,
 a Connect that picking turned on stays on for the next pick, and is turned
 off after five minutes if nothing is picked.
@@ -91,7 +93,8 @@ readings keep arriving and the brew starts without reconnecting.
 `xbloom.prepare_brew` makes the same picks the dashboard does — a recipe, and
 optionally `dose`, `ratio`, `grind_size`, `use_preground`, and with Coffee Lab
 on `bean_id` or `unattributed` — and sends them. With `wait` on (the default)
-it answers once the machine has accepted the recipe, or raises why not.
+it answers once the machine has accepted the recipe, or raises why not. A
+tea ignores dose, ratio and grind.
 Pre-ground coffee asked for here applies to this brew only. A later
 `xbloom.start_brew` for the same recipe and settings then sends only the
 start. `xbloom.cancel_preparation` does what the Cancel Preparation button

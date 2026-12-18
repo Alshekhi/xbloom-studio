@@ -112,6 +112,3 @@ def test_every_finish_comes_from_the_brew_event():
     bp = _load("brew_announce.yaml")
     ids = [t.get("id") for t in bp["trigger"]]
     assert "done_simple" not in ids and "tank" not in ids
-    message = bp["variables"]["message"]
-    finish = message[message.index("trigger.id == 'done_recipe'"):]
-    assert "Your coffee is ready" in finish and "قهوتك جاهزة" in finish

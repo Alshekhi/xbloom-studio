@@ -910,6 +910,7 @@ class XBloomBrewEventBleEntity(EventEntity):
         self._brew_started_fired = False
         self._brew_done_fired = False
         self._last_recipe_name: str | None = None
+        self._last_is_tea = False
         # When this brew's first pour began, so `brew_done` can say how long it
         # took — counted the way the recorded brew time is, first pour to end.
         self._first_pour_at = None
@@ -1029,10 +1030,12 @@ class XBloomBrewEventBleEntity(EventEntity):
                 self._trigger_event(
                     "brew_done",
                     {"recipe_name": self._last_recipe_name or "",
-                     "duration_s": duration_s},
+                     "duration_s": duration_s,
+                     **({"is_tea": True} if self._last_is_tea else {})},
                 )
                 self._first_pour_at = None
                 self._last_recipe_name = None
+                self._last_is_tea = False
                 self._brew_started_fired = False
                 self.async_write_ha_state()
 
@@ -1064,10 +1067,13 @@ class XBloomBrewEventBleEntity(EventEntity):
                  **({"focus": text} if (text := (event.data.get("focus") or {}).get("text"))
                     else {}),
                  **({"notify_target": event.data["notify_target"]}
-                    if event.data.get("notify_target") else {})},
+                    if event.data.get("notify_target") else {}),
+                 # A tea is announced as tea.
+                 **({"is_tea": True} if event.data.get("is_tea") else {})},
             )
             self._first_pour_at = None
             self._last_recipe_name = None
+            self._last_is_tea = False
             self._brew_started_fired = False
             self.async_write_ha_state()
 
@@ -1087,6 +1093,8 @@ class XBloomBrewEventBleEntity(EventEntity):
             self._followed = phase == "started"
             if phase == "ended":
                 _release_water_latch()
+                # A tea stopped before its end is not the next slot brew.
+                self._last_is_tea = False
             # Reset both latches at the start of each brew
             if phase == "started":
                 self._brew_started_fired = False
@@ -1102,6 +1110,7 @@ class XBloomBrewEventBleEntity(EventEntity):
             # selected recipe name, before any BLE traffic. Cache it so we
             # can attach it to brew_started / brew_done events.
             self._last_recipe_name = event.data.get("recipe_name", "")
+            self._last_is_tea = bool(event.data.get("is_tea"))
 
         eid = self._entry.entry_id
         self.async_on_remove(

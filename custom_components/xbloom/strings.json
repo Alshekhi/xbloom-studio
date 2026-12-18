@@ -431,6 +431,7 @@
       "slot_write_failed": "Couldn't write to the machine slot. Make sure the machine is on and in range, then try again, or choose skip.",
       "dose_out_of_range_for_cup": "That dose is outside the cup's range. The Omni dripper takes 5–18 g, Other takes 5–25 g, xPod is fixed at 15 g, and Tea takes 1–5 g.",
       "volume_out_of_range": "Each pour volume must be between 0 and 240 ml.",
+      "tea_water_not_encodable": "The machine can't be sent exactly this much water for a tea. Change the total.",
       "credentials_required": "Enter both your email and password.",
       "cloud_login_failed": "Sign-in failed. Check your xBloom email and password, then try again.",
       "callback_name_invalid": "Use lowercase letters, digits and _.",
@@ -1071,6 +1072,9 @@
     },
     "temperature_out_of_range": {
       "message": "Can't brew at {temperature} °C. Use whole degrees from 40 to 95, or 20 for RT and 98 for BP."
+    },
+    "tea_water_not_encodable": {
+      "message": "The machine can't be sent exactly this much water for a tea. Change the total."
     },
     "machine_not_found": {
       "message": "Home Assistant can't find the xBloom ({name}) over Bluetooth. Make sure it is switched on and in range, then try again."

@@ -266,6 +266,16 @@ async def test_a_brew_that_made_no_coffee_unpicks_the_recipe_and_keeps_the_bag(r
     assert not rig.ready()
 
 
+async def test_a_finished_tea_keeps_the_bag_and_lets_connect_go(rig_factory):
+    lab = _Lab()
+    rig = rig_factory(lab=lab)
+    await rig.preparer.async_hold_link()
+    await rig.preparer.async_prepare_now()
+    await rig.preparer.async_brew_ended(used_coffee=False, made_tea=True)
+    assert lab.active_bean_id == "bag-1"
+    assert ("switch", "turn_off", {"entity_id": prep.CONNECT}) in rig.hass.calls
+
+
 async def test_connect_is_let_go_when_nothing_is_picked_after_a_while(rig_factory):
     rig = rig_factory()
     await rig.preparer.async_hold_link()

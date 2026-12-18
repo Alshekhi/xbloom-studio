@@ -82,6 +82,36 @@ async def test_brew_done_carries_the_recipe_name():
         )
         payload = ent._trigger_event.call_args_list[-1].args[1]
         assert payload["recipe_name"] == "Test Recipe One"
+        assert "is_tea" not in payload
+
+
+@pytest.mark.asyncio
+async def test_brew_done_says_when_it_was_a_tea():
+    async with _entity() as (ent, bus, _on_event, _on_lifecycle):
+        bus["xbloom_brew_completed"](
+            MagicMock(data={"outcome": "presumed", "recipe_name": "Sencha", "is_tea": True})
+        )
+        assert ent._trigger_event.call_args_list[-1].args[1]["is_tea"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_tea_started_at_the_button_is_done_as_a_tea():
+    # A prepared tea started with the machine's button is not followed, so
+    # ENJOY announces it before its completion does.
+    async with _entity() as (ent, bus, on_event, _on_lifecycle):
+        bus["xbloom_brew_started"](MagicMock(data={"recipe_name": "Sencha", "is_tea": True}))
+        on_event({"cmd": CMD_ENJOY})
+        assert ent._trigger_event.call_args_list[-1].args == (
+            "brew_done", {"recipe_name": "Sencha", "duration_s": None, "is_tea": True})
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_tea_leaves_the_next_slot_brew_a_coffee():
+    async with _entity() as (ent, bus, on_event, on_lifecycle):
+        bus["xbloom_brew_started"](MagicMock(data={"recipe_name": "Sencha", "is_tea": True}))
+        on_lifecycle("ended")
+        on_event({"cmd": CMD_ENJOY})
+        assert "is_tea" not in ent._trigger_event.call_args_list[-1].args[1]
 
 
 @pytest.mark.asyncio

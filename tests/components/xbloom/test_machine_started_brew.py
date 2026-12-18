@@ -14,6 +14,7 @@ from xbloom import ble
 
 from custom_components.xbloom.ble_entities import signal_event
 
+from . import test_brew_completion_contract as contract
 from .test_brew_completion_contract import _Entry, _make_hass, _setup_and_get_handlers
 from .test_held_session import _PreparingSession, _fired, _frames_through_the_session, _machine_in_range
 
@@ -158,6 +159,18 @@ async def test_a_prepared_recipe_refused_at_the_button_is_a_failed_start():
     assert failed[0]["recipe_name"] == "Test Recipe One"
     assert failed[0]["water_needed_ml"] > 0
     assert tasks == []
+
+
+async def test_a_prepared_tea_refused_at_the_button_says_it_is_a_tea():
+    with patch.dict(contract._RECIPE, cup_type=4, dose_g=5):
+        hass, entry, _handlers, _session, followers, _tasks = await _rig()
+        with _machine_in_range():
+            await entry.runtime_data.preparer._prepare({})
+            assert entry.runtime_data.brew_grinds is False
+            _hear(followers, RECIPE_SCREEN, LOW, WATER_SCREEN)
+            await _settle()
+    failed = _fired(hass, "xbloom_brew_failed")
+    assert [e.get("is_tea") for e in failed] == [True]
 
 
 async def test_a_refusal_at_the_button_without_a_prepared_recipe_has_no_name():
