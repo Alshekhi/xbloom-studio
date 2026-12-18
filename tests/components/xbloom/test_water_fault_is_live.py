@@ -17,6 +17,7 @@ immediately — nothing is lost by not guessing in between.
 The other faults are not continuous readings. `no_beans` is raised once, and
 staying visible until the next brew starts is the point of it.
 """
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,6 +29,7 @@ from custom_components.xbloom.ble_entities import (
     signal_event,
 )
 from xbloom import spec
+from xbloom.ble import NOTIFY_LACK_OF_WATER, NOTIFY_MACHINE_INFO
 
 _CMD_BY_STATUS = {status: cmd for cmd, (status, _event) in spec.FAULTS.items()}
 CMD_NO_WATER = _CMD_BY_STATUS["no_water"]
@@ -119,6 +121,81 @@ async def test_a_brew_ending_with_nothing_wrong_changes_nothing():
     assert sensor._attr_native_value == "ok"
 
 
+# --- what was last read, and when, outlives the status ------------------------
+
+_READ_AT = datetime(2026, 12, 4, 7, 25, 28, tzinfo=timezone.utc)
+_LATER = _READ_AT + timedelta(minutes=6)
+_CLOCK = "custom_components.xbloom.ble_entities.dt_util.utcnow"
+
+
+def _reading(sensor):
+    attrs = sensor._attr_extra_state_attributes
+    if "water_read_at" not in attrs:
+        return None
+    return (attrs["water_low"], datetime.fromisoformat(attrs["water_read_at"]),
+            attrs["water_read_from"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", [NOTIFY_MACHINE_INFO, NOTIFY_LACK_OF_WATER])
+async def test_a_reading_records_the_switch_with_when_and_where(cmd):
+    sensor, on_event, _lifecycle, _bus = await _sensor()
+    with patch(_CLOCK, return_value=_READ_AT) as clock:
+        on_event({"cmd": cmd, "water_enough": 0})
+        assert _reading(sensor) == (True, _READ_AT, cmd)
+
+        clock.return_value = _LATER
+        on_event({"cmd": cmd, "water_enough": 1})
+        assert _reading(sensor) == (False, _LATER, cmd)
+
+
+@pytest.mark.asyncio
+async def test_the_reading_outlives_the_status_it_no_longer_holds():
+    """`ok` after a brew is "we stopped looking", and the reading says what was
+    last seen — clearing the status must not clear it, nor invent a refill."""
+    sensor, on_event, on_lifecycle, bus = await _sensor()
+    with patch(_CLOCK, return_value=_READ_AT):
+        on_event({"cmd": NOTIFY_LACK_OF_WATER, "water_enough": 0})
+    on_lifecycle("ended")
+    bus["xbloom_connect_stopped"](MagicMock(data={"reason": "user"}))
+    on_lifecycle("started")
+    assert sensor._attr_native_value == "ok"
+    assert _reading(sensor) == (True, _READ_AT, NOTIFY_LACK_OF_WATER)
+
+
+@pytest.mark.asyncio
+async def test_frames_without_a_valid_switch_leave_the_reading_alone():
+    sensor, on_event, _lifecycle, _bus = await _sensor()
+    invalid = (
+        {"cmd": NOTIFY_LACK_OF_WATER},
+        {"cmd": NOTIFY_LACK_OF_WATER, "water_enough": 2},
+        {"cmd": NOTIFY_MACHINE_INFO, "water_enough": "1"},
+        {"cmd": CMD_NO_WATER},
+    )
+    for frame in invalid:
+        on_event(frame)
+    assert _reading(sensor) is None
+
+    with patch(_CLOCK, return_value=_READ_AT):
+        on_event({"cmd": NOTIFY_LACK_OF_WATER, "water_enough": 0})
+    with patch(_CLOCK, return_value=_LATER):
+        for frame in invalid:
+            on_event(frame)
+    assert _reading(sensor) == (True, _READ_AT, NOTIFY_LACK_OF_WATER)
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_is_a_fresh_reading():
+    """The stamp says how recently the switch was seen, not when it changed."""
+    sensor, on_event, _lifecycle, _bus = await _sensor()
+    low = {"cmd": NOTIFY_MACHINE_INFO, "water_enough": 0}
+    with patch(_CLOCK, return_value=_READ_AT) as clock:
+        on_event(low)
+        clock.return_value = _LATER
+        on_event(low)
+    assert _reading(sensor) == (True, _LATER, NOTIFY_MACHINE_INFO)
+
+
 # --- and it does not survive a restart either --------------------------------
 
 
@@ -164,3 +241,10 @@ async def test_a_restart_keeps_a_fault_nothing_re_reports():
 async def test_a_restored_value_outside_the_options_is_still_ignored():
     sensor = await _restored_as("something else")
     assert sensor._attr_native_value == "ok"
+
+
+@pytest.mark.asyncio
+async def test_a_restart_brings_back_no_reading():
+    """Nothing has been read since boot, so there is nothing to stamp."""
+    sensor = await _restored_as("ok")
+    assert _reading(sensor) is None

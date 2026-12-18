@@ -630,6 +630,12 @@ class XBloomMachineStatusBleSensor(RestoreSensor, SensorEntity):
                     attrs["system_status"] = decoded["system_status"]
                 if "voltage" in decoded:
                     attrs["voltage"] = decoded["voltage"]
+                if decoded["water_enough"] in (0, 1):
+                    # Kept after the status drops a fault, so `ok` alone is
+                    # not mistaken for a fresh reading.
+                    attrs["water_low"] = self._tank_low
+                    attrs["water_read_at"] = dt_util.utcnow().isoformat()
+                    attrs["water_read_from"] = decoded.get("cmd")
                 self._attr_extra_state_attributes = attrs
                 if on_tap(self.hass):
                     # The tank is not in use: its switch says nothing about water.

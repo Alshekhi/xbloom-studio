@@ -91,6 +91,14 @@ still reports the tank, empty or not, so Machine Status ignores it and no
 `error_no_water` fires. The other faults are reported once and stay until a
 brew starts.
 
+**The last switch reading is kept, with when and where it was made.** Because
+`ok` alone cannot tell "water was read" from "nobody is reading", Machine Status
+carries `water_low` (true or false), `water_read_at` and `water_read_from` (the
+frame it came from: 40521 for the status reply, 40522 for the switch itself).
+Every reading of the switch stamps them, on the tap too. They stay when the
+status drops a fault, and are not restored across a restart, so no attributes
+means no reading since Home Assistant started.
+
 **A brew Home Assistant started follows its tank.** When the switch trips, the
 integration counts the water poured since and compares what is left with what
 the recipe still needs, and the brew event entity fires `water_low` with the
