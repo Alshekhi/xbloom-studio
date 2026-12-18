@@ -1,68 +1,41 @@
-"""A one-off start_brew temperature moves every pour by the same amount, and RT/BP stay settings."""
+"""Start Brew's one-off temperature: the pours xbloom-py moves are what is sent,
+and a temperature the brewer has no setting for is refused with its message.
+Which temperatures exist, and how the pours move, is xbloom-py's and tested there."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from custom_components.xbloom import check_temperature, with_first_pour_temperature
-from xbloom import spec
 
 from homeassistant.exceptions import ServiceValidationError
 from .test_brew_completion_contract import _RECIPE, _FakeBle, _Entry, _make_hass, _setup_and_get_handlers
-
-RT, BP = spec.ROOM_TEMP_C, spec.BOILING_POINT_C
-
-
-def _recipe(*temps):
-    return {"pours": [{"volume_ml": 50.0, "temperature_c": t} for t in temps]}
 
 
 def _temps(recipe):
     return [p["temperature_c"] for p in recipe["pours"]]
 
 
-def test_the_first_pour_lands_on_the_temperature_and_the_rest_keep_their_offset():
-    assert _temps(with_first_pour_temperature(_recipe(93.0, 93.0, 85.0), 90.0)) == [90.0, 90.0, 82.0]
-
-
-def test_a_moved_pour_stays_within_the_brewers_degrees():
-    assert _temps(with_first_pour_temperature(_recipe(93.0, 41.0), 90.0)) == [90.0, 40.0]
-    assert _temps(with_first_pour_temperature(_recipe(80.0, 94.0), 95.0)) == [95.0, 95.0]
-
-
-def test_rt_and_bp_are_settings_not_degrees():
-    assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), BP)) == [BP, BP]
-    assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), RT)) == [RT, RT]
-    assert _temps(with_first_pour_temperature(_recipe(BP, 85.0), 90.0)) == [90.0, 85.0]
-    assert _temps(with_first_pour_temperature(_recipe(RT, 85.0, 96.0), 90.0)) == [90.0, 85.0, 96.0]
-    assert _temps(with_first_pour_temperature(_recipe(BP, BP, 85.0), 90.0)) == [90.0, 90.0, 85.0]
-    assert _temps(with_first_pour_temperature(_recipe(93.0, BP, RT), 90.0)) == [90.0, BP, RT]
-
-
-def test_a_recipe_without_pours_is_left_alone():
-    recipe = {"name": "Empty"}
-    assert with_first_pour_temperature(recipe, 90.0) is recipe
-
-
-@pytest.mark.parametrize("value, stored", [(20, RT), (98.0, BP), (40, 40.0), (95.0, 95.0), (90, 90.0)])
-def test_the_service_takes_rt_bp_and_the_brewers_whole_degrees(value, stored):
-    assert check_temperature(value) == stored
-
-
-@pytest.mark.parametrize("value", [19, 21, 39, 96, 97, 99, 90.5, 95.5, float("nan"), float("inf")])
-def test_the_service_refuses_a_temperature_the_brewer_has_no_setting_for(value):
-    with pytest.raises(ServiceValidationError) as err:
-        check_temperature(value)
-    assert err.value.translation_key == "temperature_out_of_range"
-
-
-async def test_start_brew_sends_the_moved_pours_and_leaves_the_recipe_alone():
+async def _start_brew(temperature):
     hass, entry = _make_hass(), _Entry()
-    recipe = dict(_RECIPE, pours=_recipe(93.0, 85.0)["pours"])
+    recipe = dict(_RECIPE, pours=[{"volume_ml": 50.0, "temperature_c": t} for t in (93.0, 85.0)])
     with patch("custom_components.xbloom._resolve_ble_device",
                AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
          patch("xbloom.ble.XBloomBleClient", _FakeBle), patch.object(_FakeBle, "brew", AsyncMock()) as brew:
         handlers = await _setup_and_get_handlers(hass, entry)
         entry.runtime_data.coordinator.data = [recipe]
-        await handlers["start_brew"](MagicMock(data={"temperature": 90.0}))
-        await entry.tasks[0]
+        await handlers["start_brew"](MagicMock(data={"temperature": temperature}))
+        if entry.tasks:
+            await entry.tasks[0]
+    return recipe, brew
+
+
+async def test_start_brew_sends_the_moved_pours_and_leaves_the_recipe_alone():
+    recipe, brew = await _start_brew(90.0)
     assert _temps(brew.await_args.args[0]) == [90.0, 82.0]
     assert _temps(recipe) == [93.0, 85.0]
+
+
+@pytest.mark.parametrize("value", [97.0, 30.0, 90.5])
+async def test_start_brew_refuses_a_temperature_the_brewer_has_no_setting_for(value):
+    with pytest.raises(ServiceValidationError) as err:
+        await _start_brew(value)
+    assert err.value.translation_key == "temperature_out_of_range"
+    assert err.value.translation_placeholders == {"temperature": f"{value:g}"}

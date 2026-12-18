@@ -480,45 +480,6 @@ def check_dose(recipe: dict, dose: float) -> None:
         raise refuse("dose_out_of_range", dose=f"{float(dose):g}", min=f"{window[0]:g}", max=f"{window[1]:g}")
 
 
-_BREW_DEGREES_C = (spec.BREW_TEMP_DISPLAY_MIN + 1, spec.BREW_TEMP_DISPLAY_MAX - 1)
-
-
-def with_first_pour_temperature(recipe: dict, temperature: float) -> dict:
-    """`recipe` with its first pour at `temperature` and every other pour moved by the
-    same amount within the brewer's 40-95 °C, so a cooler last pour stays cooler. RT and BP
-    (spec.ROOM_TEMP_C / BOILING_POINT_C) are settings, not degrees: a pour on the first
-    pour's setting follows it, any other pour on one keeps it, and asking for one puts
-    every pour on it."""
-    pours = recipe.get("pours") or []
-    if not pours:
-        return recipe
-    sentinels = (spec.ROOM_TEMP_C, spec.BOILING_POINT_C)
-    first = pours[0]["temperature_c"]
-
-    def moved(temp: float) -> float:
-        if temp == first or temperature in sentinels:
-            return temperature
-        if temp in sentinels or first in sentinels:
-            return temp
-        return min(max(temp + temperature - first, _BREW_DEGREES_C[0]), _BREW_DEGREES_C[1])
-
-    return {**recipe, "pours": [{**pour, "temperature_c": moved(pour["temperature_c"])} for pour in pours]}
-
-
-def check_temperature(temperature: float) -> float:
-    """A one-off brew temperature as a pour stores it: RT or BP
-    (spec.ROOM_TEMP_C / BOILING_POINT_C), or whole degrees within the brewer's
-    40-95 °C. Refused otherwise: the brewer has no setting for it."""
-    if temperature in (spec.ROOM_TEMP_C, spec.BOILING_POINT_C):
-        return temperature
-    if _BREW_DEGREES_C[0] <= temperature <= _BREW_DEGREES_C[1] and temperature == round(temperature):
-        return temperature
-    raise refuse(
-        "temperature_out_of_range", temperature=f"{temperature:g}", min=f"{_BREW_DEGREES_C[0]:g}",
-        max=f"{_BREW_DEGREES_C[1]:g}", rt=f"{spec.ROOM_TEMP_C:g}", bp=f"{spec.BOILING_POINT_C:g}",
-    )
-
-
 def brew_started_payload(recipe_name, total_pours: int, recipe: dict, meta: dict) -> dict:
     """What `xbloom_brew_started` carries. A public contract: add keys, never rename one."""
     from .brew_stage import pour_plan
@@ -1016,7 +977,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
         if data.get("temperature") is not None:
-            recipe = with_first_pour_temperature(recipe, check_temperature(data["temperature"]))
+            from xbloom.brew_scale import with_first_pour_temperature
+            try:
+                recipe = with_first_pour_temperature(recipe, data["temperature"])
+            except ValueError as err:
+                raise refuse(
+                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
+                ) from err
             _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
         return recipe, recipe_name, saved
 

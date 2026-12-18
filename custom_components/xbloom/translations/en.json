@@ -422,7 +422,7 @@
       "pour_count_mismatch": "The pour count must be between 1 and 9 and match the number of pours you entered.",
       "cup_type_invalid": "Choose the Omni dripper, xPod, or Other.",
       "volume_total_mismatch": "The pour volumes must add up to dose × ratio (within 1 ml).",
-      "temp_out_of_range": "Pour temperature must be between 40 and 98 °C.",
+      "temp_out_of_range": "Pour temperature must be whole degrees from 40 to 95, or 20 for RT and 98 for BP.",
       "flow_out_of_range": "Flow rate must be between 3.0 and 3.5 ml/s.",
       "pause_out_of_range": "Pause must be between 0 and 59 seconds.",
       "pattern_invalid": "Pattern must be Centered, Circular, or Spiral.",
@@ -1070,7 +1070,7 @@
       "message": "That dose can't be brewed in this recipe's cup: {dose} g is outside {min} to {max} g."
     },
     "temperature_out_of_range": {
-      "message": "That temperature can't be brewed: {temperature} °C is not whole degrees from {min} to {max}, {rt} for RT or {bp} for BP."
+      "message": "Can't brew at {temperature} °C. Use whole degrees from 40 to 95, or 20 for RT and 98 for BP."
     },
     "machine_not_found": {
       "message": "Home Assistant can't find the xBloom ({name}) over Bluetooth. Make sure it is switched on and in range, then try again."
