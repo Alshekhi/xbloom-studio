@@ -220,8 +220,8 @@ actions:
 
 `grind_size` overrides the grind for one brew, and `use_preground: true` skips the grinder
 entirely. `temperature` puts the first pour at that temperature and moves the other pours
-by the same amount, so a recipe that cools down over its pours still does; 20 and 98 are
-the machine's RT and BP settings, put every pour on them, and as a first pour move no other.
+by the same amount, so a recipe that cools down over its pours still does. 20 and 98 are
+the RT and BP settings and put every pour on them; pours on the first pour's setting follow it.
 Drop the `data:` block completely to just brew the selected recipe as saved.
 
 > The **Connect** switch holds the Bluetooth link open so the machine can stream live

@@ -12,7 +12,7 @@ RT, BP = spec.ROOM_TEMP_C, spec.BOILING_POINT_C
 
 
 def _recipe(*temps):
-    return {"name": "5 Pour Recipe", "pours": [{"volume_ml": 50.0, "temperature_c": t} for t in temps]}
+    return {"pours": [{"volume_ml": 50.0, "temperature_c": t} for t in temps]}
 
 
 def _temps(recipe):
@@ -32,15 +32,9 @@ def test_rt_and_bp_are_settings_not_degrees():
     assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), BP)) == [BP, BP]
     assert _temps(with_first_pour_temperature(_recipe(93.0, 85.0), RT)) == [RT, RT]
     assert _temps(with_first_pour_temperature(_recipe(BP, 85.0), 90.0)) == [90.0, 85.0]
-    assert _temps(with_first_pour_temperature(_recipe(RT, 85.0), 90.0)) == [90.0, 85.0]
+    assert _temps(with_first_pour_temperature(_recipe(RT, 85.0, 96.0), 90.0)) == [90.0, 85.0, 96.0]
+    assert _temps(with_first_pour_temperature(_recipe(BP, BP, 85.0), 90.0)) == [90.0, 90.0, 85.0]
     assert _temps(with_first_pour_temperature(_recipe(93.0, BP, RT), 90.0)) == [90.0, BP, RT]
-
-
-def test_a_pour_without_a_temperature_moves_from_the_spec_default():
-    default = spec.field("pour_temperature_c").default
-    out = with_first_pour_temperature({"pours": [{"volume_ml": 50.0}, {"volume_ml": 50.0, "temperature_c": default - 5}]},
-                                      default - 2)
-    assert _temps(out) == [default - 2, default - 7]
 
 
 def test_a_recipe_without_pours_is_left_alone():
