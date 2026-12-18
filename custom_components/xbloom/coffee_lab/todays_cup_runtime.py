@@ -118,7 +118,8 @@ class TodaysCup:
     def _schedule(self, force: bool, reset: bool | None = None) -> None:
         reset = force if reset is None else reset
         now = time.monotonic()
-        due_at = now + refresh_delay(self._last_refresh, now, force)
+        delay = refresh_delay(self._last_refresh, now, force)
+        due_at = now + delay
         # A sooner refresh already waiting stays: a routine change never
         # pushes back the one after a brew.
         if self._pending is not None and self._due is not None and self._due <= due_at:
@@ -127,7 +128,7 @@ class TodaysCup:
         if self._pending is not None:
             self._pending()
         self._due, self._reset = due_at, self._reset or reset
-        self._pending = async_call_later(self.hass, due_at - now, self._run)
+        self._pending = async_call_later(self.hass, delay, self._run)
 
     async def _run(self, _now: Any) -> None:
         reset, self._pending, self._due, self._reset = self._reset, None, None, False
