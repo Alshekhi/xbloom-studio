@@ -7,7 +7,8 @@ from xbloom.recipe_validate import normalize_recipe
 
 from custom_components.xbloom import async_setup_entry, is_tea
 
-from .test_brew_completion_contract import _Entry, _FakeBle, _make_hass
+from . import test_brew_completion_contract as contract
+from .test_brew_completion_contract import _Entry, _FakeBle, _make_hass, _reset_fake_ble  # noqa: F401
 from .test_build_recipe_service import _handlers
 
 
@@ -115,6 +116,41 @@ async def test_a_tea_that_fails_says_so():
         await handlers["start_brew"](MagicMock(data={"recipe_name": "Black tea"}))
         await entry.tasks[0]
     assert _brew_events(hass)["xbloom_brew_failed"]["is_tea"] is True
+
+
+# ── A tea uses no coffee: the bag picked beside it stays picked ─────────────
+
+def _a_tea_instead():
+    return patch.object(contract, "_RECIPE", _tea(id=contract._RECIPE["id"],
+                                                  name=contract._RECIPE["name"]))
+
+
+_POURED_THEN_STOPPED = [
+    {"cmd": contract.CMD_RECIPE_BREW_START},
+    {"cmd": contract.CMD_MACHINE_ACTIVITY, "activity": contract.ACTIVITY_BREWING},
+    {"cmd": 40510},  # the bloom: the first pour
+    {"cmd": contract.CMD_MACHINE_ACTIVITY, "activity": contract.ACTIVITY_HOME},
+]
+
+
+async def test_a_finished_tea_used_no_coffee():
+    with _a_tea_instead(), \
+         patch("custom_components.xbloom.BREW_END_GRACE_S", 0.01):
+        told = await contract._ended_with([{"cmd": contract.CMD_BREW_END}])
+    assert told == [False]
+
+
+async def test_a_tea_stopped_after_pouring_used_no_coffee():
+    with _a_tea_instead(), \
+         patch("custom_components.xbloom.GROUND_MIN_S", 0.0):
+        told = await contract._ended_with(_POURED_THEN_STOPPED)
+    assert told == [False]
+
+
+async def test_a_coffee_stopped_after_pouring_used_its_coffee():
+    with patch("custom_components.xbloom.GROUND_MIN_S", 0.0):
+        told = await contract._ended_with(_POURED_THEN_STOPPED)
+    assert told == [True]
 
 
 async def test_add_recipe_stores_a_tea_by_the_tea_rules(mock_config_entry):

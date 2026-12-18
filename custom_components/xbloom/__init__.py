@@ -1340,6 +1340,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         grinds = recipe.get("grinder_size_enabled") != 2
 
         def coffee_ground() -> bool:
+            # A tea pours through the insert and grinds nothing: the bag of
+            # coffee picked beside it is still the one to brew next.
+            if is_tea(recipe):
+                return False
             if "first_pour" in heard:
                 return True
             if "start" not in grind:
@@ -1667,8 +1671,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 # A fault the machine stops for (no beans) used no coffee even
                 # though the grinder started: it found nothing to grind. A brew
                 # someone stopped after grinding did use its coffee.
-                ending["used"] = outcome in ("confirmed", "presumed", None) or (
-                    outcome == "cancelled" and coffee_ground()
+                ending["used"] = not is_tea(recipe) and (
+                    outcome in ("confirmed", "presumed", None)
+                    or (outcome == "cancelled" and coffee_ground())
                 )
                 _LOGGER.info(
                     "xbloom.start_brew: '%s' over BLE '%s' (%s)",
