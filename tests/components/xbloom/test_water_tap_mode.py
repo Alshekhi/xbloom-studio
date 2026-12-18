@@ -91,7 +91,10 @@ async def test_on_the_tap_the_status_reply_still_updates_its_readings():
         source.value = "tap"
         on_event({"cmd": 40521, "water_enough": 0, "voltage": 220, "system_status": 0})
     assert sensor._attr_native_value == "ok"
-    assert sensor._attr_extra_state_attributes == {"voltage": 220, "system_status": 0}
+    attrs = dict(sensor._attr_extra_state_attributes)
+    assert attrs.pop("water_read_at")
+    assert attrs == {"voltage": 220, "system_status": 0,
+                     "water_low": True, "water_read_from": 40521}
 
 
 @pytest.mark.asyncio
