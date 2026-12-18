@@ -480,6 +480,56 @@ def check_dose(recipe: dict, dose: float) -> None:
         raise refuse("dose_out_of_range", dose=f"{float(dose):g}", min=f"{window[0]:g}", max=f"{window[1]:g}")
 
 
+def with_first_pour_temperature(recipe: dict, temperature: float) -> dict:
+    """`recipe` with its first pour at `temperature` and every other pour moved
+    by the same amount, so a cooler last pour stays cooler. RT and BP
+    (spec.ROOM_TEMP_C / BOILING_POINT_C) are settings, not degrees: asking for
+    one, or a first pour at one, puts every pour on `temperature`; a later pour
+    at one keeps it. A moved pour stays within the brewer's 40-95 °C."""
+    pours = recipe.get("pours") or []
+    if not pours:
+        return recipe
+    sentinels = (spec.ROOM_TEMP_C, spec.BOILING_POINT_C)
+    temperature = float(temperature)
+    default = spec.field("pour_temperature_c").default
+
+    def _temp(pour: dict) -> float:
+        value = pour.get("temperature_c")
+        return float(value) if value is not None else float(default)
+
+    first = _temp(pours[0])
+    if temperature in sentinels or first in sentinels:
+        moved = [{**pour, "temperature_c": temperature} for pour in pours]
+    else:
+        low = float(spec.BREW_TEMP_DISPLAY_MIN + 1)
+        high = float(spec.BREW_TEMP_DISPLAY_MAX - 1)
+        shift = temperature - first
+        moved = [
+            pour if _temp(pour) in sentinels
+            else {**pour, "temperature_c": float(round(min(high, max(low, _temp(pour) + shift))))}
+            for pour in pours
+        ]
+    return {**recipe, "pours": moved}
+
+
+def check_temperature(temperature: float) -> float:
+    """A one-off brew temperature as a pour stores it: RT or BP
+    (spec.ROOM_TEMP_C / BOILING_POINT_C), or whole degrees within the brewer's
+    40-95 °C. Refused otherwise: the brewer has no setting for it."""
+    value = float(temperature)
+    if value in (spec.ROOM_TEMP_C, spec.BOILING_POINT_C):
+        return value
+    low, high = spec.BREW_TEMP_DISPLAY_MIN + 1, spec.BREW_TEMP_DISPLAY_MAX - 1
+    if value == round(value) and low <= value <= high:
+        return value
+    from .tool_common import refuse
+
+    raise refuse(
+        "temperature_out_of_range", temperature=f"{value:g}", min=f"{low:g}", max=f"{high:g}",
+        rt=f"{spec.ROOM_TEMP_C:g}", bp=f"{spec.BOILING_POINT_C:g}",
+    )
+
+
 def brew_started_payload(recipe_name, total_pours: int, recipe: dict, meta: dict) -> dict:
     """What `xbloom_brew_started` carries. A public contract: add keys, never rename one."""
     from .brew_stage import pour_plan
@@ -976,6 +1026,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "%s: customizer overrides dose=%s ratio=%s grind=%s",
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
+        if data.get("temperature") is not None:
+            recipe = with_first_pour_temperature(recipe, check_temperature(data["temperature"]))
+            _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
         return recipe, recipe_name, saved
 
     async def _prepare_picks(data: dict) -> dict | None:
@@ -2471,6 +2524,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             vol.Optional("dose"): vol.Coerce(float),
             vol.Optional("ratio"): vol.Coerce(float),
             vol.Optional("grind_size"): vol.Coerce(int),
+            vol.Optional("temperature"): vol.Coerce(float),
             # Coffee Lab: the bag this brew's coffee comes from, or none.
             vol.Optional("bean_id"): str,
             vol.Optional("unattributed"): bool,
