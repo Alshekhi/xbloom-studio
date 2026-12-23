@@ -15,10 +15,6 @@ CLEANUP.md
 CLAUDE.md
 AGENTS.md
 .agents/
-.graphifyignore
-
-# Generated graph output
-graphify-out/
 
 # Reference material kept outside the repo
 docs/superpowers/
