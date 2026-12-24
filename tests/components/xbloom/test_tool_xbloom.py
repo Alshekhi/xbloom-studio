@@ -768,3 +768,17 @@ async def test_a_name_as_shown_archives_deletes_and_restores():
     assert sent == ["Kenya\nGold"] * 3
     shown = await ACTIONS["list_archived_recipes"].run(_machine(hass), {})
     assert shown["recipes"][0]["name"] == "Kenya Gold"
+
+
+async def test_an_answer_that_repeats_a_name_shows_it_as_one_line():
+    raw = "Kenya\nGold"
+    recipes = {"recipes": [{"id": "1", "name": raw}]}
+    hass = FakeHass(responses={
+        "list_recipes": recipes, "archive_recipe": {"id": "1", "name": raw},
+        "save_scaled_recipe": {"ok": True, "name": raw}, "write_slot": {}})
+    for action, args in (
+        ("archive_recipe", {"name": raw}), ("write_to_slot", {"name": raw, "slot": "A"}),
+        ("save_scaled_recipe", {"name": raw, "new_name": raw, "dose": 18, "ratio": 16, "grind_size": 50}),
+    ):
+        answer = await ACTIONS[action].run(_machine(hass), args)
+        assert raw not in answer.values() and "Kenya Gold" in answer.values(), action

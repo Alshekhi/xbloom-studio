@@ -219,6 +219,11 @@ def _shown(name: Any) -> str | None:
     return hub_text(name, NAME_LIMIT)
 
 
+def _names_shown(facts: dict[str, Any]) -> dict[str, Any]:
+    """An answer that repeats what was sent, its names as they go out."""
+    return {k: _shown(v) if k in ("name", "new_name", "recipe_name") else v for k, v in facts.items()}
+
+
 def _name_meant(names: list[str], wanted: str) -> str | None:
     """The name as saved: the very one, else ignoring case, else as shown."""
     for read in (str, str.lower, lambda name: (_shown(name) or "").lower()):
@@ -569,16 +574,16 @@ async def delete_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any
 
 
 async def archive_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
-    return await machine.ask("archive_recipe", {
+    return _names_shown(await machine.ask("archive_recipe", {
         "name": await _resolve_recipe_name(machine, args["name"]),
         "remove_from_cloud": bool(args.get("remove_from_cloud")),
-    })
+    }))
 
 
 async def restore_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     archived = (await machine.ask("list_archived_recipes")).get("recipes") or []
     name = _name_meant([str(r.get("name", "")) for r in archived], args["name"])
-    return await machine.ask("restore_recipe", {"name": name or args["name"]})
+    return _names_shown(await machine.ask("restore_recipe", {"name": name or args["name"]}))
 
 
 async def list_archived_recipes(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
@@ -600,7 +605,8 @@ async def save_scaled_recipe(machine: Machine, args: dict[str, Any]) -> dict[str
     response = await machine.ask("save_scaled_recipe", data)
     if refused := _validation(response):
         return refused
-    return {"saved": True, **data, "new_name": response.get("name") or data["new_name"]}
+    return _names_shown(
+        {"saved": True, **data, "new_name": response.get("name") or data["new_name"]})
 
 
 def _recipe_source(args: dict[str, Any]) -> dict[str, Any]:
@@ -618,7 +624,7 @@ async def write_to_slot(machine: Machine, args: dict[str, Any]) -> dict[str, Any
     if args.get("scale_on") is not None:
         data["scale_on"] = args["scale_on"]
     await machine.call("write_slot", data)
-    return {"written": True, **data}
+    return _names_shown({"written": True, **data})
 
 
 def _brew_failure(data: dict[str, Any]) -> HomeAssistantError:
