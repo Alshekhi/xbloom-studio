@@ -130,6 +130,10 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             updates={CONF_BLE_ADDRESS: discovery_info.address},
         )
 
+        # The entities and actions are one machine's: a second would share them.
+        if self._async_current_entries(include_ignore=False):
+            return self.async_abort(reason="single_instance_allowed")
+
         self._discovered_ble_name = ble_name
         self._discovered_address = discovery_info.address
         self.context["title_placeholders"] = {"name": ble_name}
@@ -159,6 +163,8 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """One-click confirm of a discovered machine."""
+        if self._async_current_entries(include_ignore=False):
+            return self.async_abort(reason="single_instance_allowed")
         ble_name = self._discovered_ble_name or ""
         if user_input is not None:
             return self._create_entry(
@@ -178,6 +184,8 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Pick from discovery, or type the BLE name manually."""
+        if self._async_current_entries(include_ignore=False):
+            return self.async_abort(reason="single_instance_allowed")
         errors: dict[str, str] = {}
         discovered = await _gather_discovered_xbloom_names(self.hass)
 

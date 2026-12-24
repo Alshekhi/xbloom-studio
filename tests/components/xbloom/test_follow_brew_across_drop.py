@@ -415,3 +415,40 @@ async def test_a_brew_over_the_session_watches_it_for_silence_while_it_runs():
         async with brew:
             assert session._silent_link_s == LINK_SILENT_S
     assert session._silent_link_s is None
+
+
+@pytest.mark.parametrize("status, elapsed, ending", [
+    (HOME, 0, "xbloom_brew_stopped"), (HOME, 200, "xbloom_brew_completed"),
+    (DONE, 0, "xbloom_brew_completed"),
+])
+async def test_at_home_sooner_than_it_could_have_poured_it_was_stopped(status, elapsed, ending):
+    # 240 ml at 3 ml/s and a wait of 30 s: 110 s at the least.
+    from custom_components import xbloom
+    _Link.status = status
+    now = {"t": 0.0}
+
+    async def snapshot(self, timeout=3.0):
+        now["t"] = float(elapsed)
+        return _Link.status
+
+    make = _make_hass
+
+    def hass_with_a_clock():
+        hass = make()
+        hass.loop.time = lambda: now["t"]
+        return hass
+
+    pours = {"pours": [{"volume_ml": 120, "flow_rate": 3, "pause_s": 30}, {"volume_ml": 120, "flow_rate": 3}]}
+    least = xbloom.least_pour_s
+    with patch.object(_Link, "read_status_snapshot", snapshot), \
+         patch(f"{__name__}._make_hass", hass_with_a_clock), \
+         patch.object(xbloom, "least_pour_s", lambda _recipe: least(pours)):
+        hass, _ = await _brew_through_a_drop()
+    endings = [c.args[0] for c in hass.bus.async_fire.call_args_list
+               if c.args[0] in ("xbloom_brew_stopped", "xbloom_brew_completed", "xbloom_brew_timeout")]
+    assert endings == [ending]
+
+
+def test_the_least_a_brew_takes_is_unknown_for_a_recipe_without_flow():
+    from custom_components.xbloom import least_pour_s
+    assert least_pour_s({"pours": [{"volume_ml": 100}]}) == least_pour_s({}) == 0.0

@@ -623,3 +623,33 @@ async def test_a_recipe_added_to_the_library_leaves_what_was_picked(new, changed
     assert prep.picked_recipe_changed(event) is changed
     rig.preparer._on_change(event)
     assert bool(rig.timers) is changed
+
+
+async def test_a_start_waits_for_a_preparation_prepare_brew_is_sending(rig_factory):
+    rig = rig_factory()
+    gate, ended = asyncio.Event(), []
+
+    async def slow(_data):
+        try:
+            await gate.wait()
+        finally:
+            ended.append(True)
+
+    rig.preparer._prepare = slow
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    settled = asyncio.ensure_future(rig.preparer.async_settled())
+    await asyncio.sleep(0.01)
+    assert not settled.done()
+    gate.set()
+    await asyncio.wait_for(asyncio.gather(asked, settled), 1)
+
+    # One that overruns stops sending before the start goes on, and says so.
+    gate.clear()
+    ended.clear()
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(rig.preparer.async_settled(timeout=0.01), 1)
+    assert ended == [True]
+    with pytest.raises(prep.PrepareRefused):
+        await asked

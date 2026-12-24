@@ -201,3 +201,29 @@ async def test_stop_brew_cancels_active_task():
         await handlers["stop_brew"](MagicMock(data={}))
         await asyncio.sleep(0)
         assert brew_task.cancelled()
+
+
+async def test_a_brew_still_heard_from_is_not_replaced():
+    from homeassistant.exceptions import HomeAssistantError
+    clock = {"t": 1000.0}
+    hass, entry = _make_hass(clock), _Entry()
+    with patch("custom_components.xbloom._resolve_ble_device",
+               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
+         patch("xbloom.ble.XBloomBleClient", _FakeBle):
+        handlers = await _setup_and_get_handlers(hass, entry)
+        await handlers["start_brew"](MagicMock(data={}))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        clock["t"] += 120
+        await _FakeBle.instances[0].on_event({"cmd": 8023, "activity": 34})
+        with pytest.raises(HomeAssistantError) as refused:
+            await handlers["start_brew"](MagicMock(data={}))
+        assert refused.value.translation_key == "brew_under_way"
+        [task] = entry.tasks
+        assert not task.done()
+        # Its end went unheard: the done screen, then nothing but the scale.
+        await _FakeBle.instances[0].on_event({"cmd": 8023, "activity": 36})
+        await _FakeBle.instances[0].on_event({"cmd": 20501, "weight_g": 250.0})
+        await handlers["start_brew"](MagicMock(data={}))
+        assert len(entry.tasks) == 2
+        entry.tasks[1].cancel()

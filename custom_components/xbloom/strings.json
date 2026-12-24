@@ -31,7 +31,8 @@
     "abort": {
       "already_configured": "This xBloom machine is already set up.",
       "not_supported": "That Bluetooth device doesn't look like an xBloom machine.",
-      "reauth_successful": "Signed in again. Recipe sync has resumed."
+      "reauth_successful": "Signed in again. Recipe sync has resumed.",
+      "single_instance_allowed": "An xBloom machine is already set up. Only one can be used at a time."
     }
   },
   "options": {
@@ -1248,6 +1249,9 @@
     },
     "rate_brew_which": {
       "message": "Several cups are waiting for an answer: {brews}. Give the brew_id of the one meant: {ids}."
+    },
+    "brew_under_way": {
+      "message": "A brew is under way. Cancel it before starting another."
     }
   },
   "services": {

@@ -197,6 +197,8 @@ class BrewPreparer:
         # the picks are cleared, so pre-ground for one brew is not every brew.
         self.grinder_before: str | None = None
         self._lock = asyncio.Lock()
+        # The preparation prepare_brew is waiting for.
+        self._asked: asyncio.Task | None = None
         self._timer: CALLBACK_TYPE | None = None
         self._task: asyncio.Task | None = None
         self.ready = False
@@ -353,6 +355,15 @@ class BrewPreparer:
         machine has accepted it.
         """
         self._cancel_timer()
+        self._asked = self._hass.async_create_task(self._async_send_asked())
+        try:
+            await self._asked
+        except asyncio.CancelledError:
+            if (caller := asyncio.current_task()) is not None and caller.cancelling():
+                raise
+            raise PrepareRefused("brewing") from None   # a start took its place
+
+    async def _async_send_asked(self) -> None:
         async with self._lock:
             if (missing := self._missing()) is not None:
                 self._set_ready(False, missing)
@@ -380,12 +391,15 @@ class BrewPreparer:
             if self._timer is not None:
                 self._cancel_timer()
                 self._task = self._hass.async_create_task(self._prepare_picks())
-            task = self._task
-            if task is not None and not task.done():
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout)
-                except TimeoutError:
+            sending = [t for t in (self._task, self._asked) if t is not None and not t.done()]
+            if sending:
+                _done, late = await asyncio.wait(sending, timeout=timeout)
+                for task in late:
+                    # Two senders at once would read each other's answers.
+                    task.cancel()
+                if late:
                     _LOGGER.warning("xbloom: preparation still running at start — sending the whole brew")
+                    await asyncio.wait(late, timeout=1)
         finally:
             self._cancel_announce()
             self._starting = False

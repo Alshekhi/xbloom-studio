@@ -31,7 +31,8 @@
     "abort": {
       "already_configured": "جهاز xBloom هذا مُعدّ مسبقاً.",
       "not_supported": "جهاز البلوتوث هذا لا يبدو أنه جهاز xBloom.",
-      "reauth_successful": "سجّلت الدخول من جديد، وعادت مزامنة الوصفات."
+      "reauth_successful": "سجّلت الدخول من جديد، وعادت مزامنة الوصفات.",
+      "single_instance_allowed": "توجد آلة xBloom مُعدّة مسبقًا، ولا يمكن استخدام أكثر من واحدة."
     }
   },
   "options": {
@@ -1248,6 +1249,9 @@
     },
     "rate_brew_which": {
       "message": "هناك أكثر من كوب بانتظار التقييم: {brews}. حدد المقصود عن طريق brew_id: {ids}."
+    },
+    "brew_under_way": {
+      "message": "هناك تحضير جارٍ. ألغه قبل بدء تحضير آخر."
     }
   },
   "services": {

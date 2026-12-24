@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .tool_common import water_ratio
+from .tool_common import snap_ratio, water_ratio
 
 # How a recipe says its water; both or neither, as `tool_common.water_ratio`.
 _WATER = ("ratio", "water_ratio")
@@ -35,6 +35,24 @@ def edited(stored: dict[str, Any], built: dict[str, Any], *, same_water: bool = 
         elif key != "grinder_size_enabled":
             out.pop(key, None)
     return out
+
+
+def with_exact_ratio(recipe: dict[str, Any]) -> dict[str, Any]:
+    """`recipe` without a rounded `ratio` that its own pours disagree with.
+
+    An app recipe at 1:16.2 says so in `water_ratio`; `normalize_recipe` adds
+    "1:16" beside it, which the account and the sliders would read first.
+    """
+    try:
+        dose, exact = float(recipe["dose_g"]), float(recipe["water_ratio"])
+        said = float(str(recipe["ratio"]).split(":", 1)[-1])
+        poured = sum(float(p["volume_ml"]) for p in recipe["pours"])
+    except (KeyError, TypeError, ValueError):
+        return recipe
+    if exact != said and snap_ratio(exact) == said and (
+            abs(poured - dose * exact) < abs(poured - dose * said)):
+        return {k: v for k, v in recipe.items() if k != "ratio"}
+    return recipe
 
 
 def repaired(recipe: dict[str, Any]) -> dict[str, Any]:

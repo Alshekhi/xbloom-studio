@@ -499,7 +499,9 @@ async def test_a_recipe_the_cloud_refuses_is_archived_and_the_login_kept() -> No
     coord._cloud.create_recipe = AsyncMock(side_effect=XBloomAPIError("rejected"))
     coord.archive.async_add = AsyncMock()
     assert await coord.async_finalize_login(**LOGIN) == ["Local Blend"]
-    assert coord.archive.async_add.await_args.args[0] == LOCAL_RECIPE
+    # Under an id of its own: the archive hides whatever has the id it holds.
+    archived = coord.archive.async_add.await_args.args[0]
+    assert archived["name"] == "Local Blend" and archived["id"] != LOCAL_RECIPE["id"]
     assert _saved_creds(coord)[CONF_CLOUD_TOKEN] == "t"
 
 
@@ -559,3 +561,31 @@ async def test_a_page_for_an_answer_archives_nothing() -> None:
         await coord.async_finalize_login(**LOGIN)
     coord.archive.async_add.assert_not_awaited()
     coord.store.async_delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_account_recipe_changed_while_signed_out_is_asked_about_and_updated() -> None:
+    pours = [{"volume_ml": 288, "temperature_c": 92, "pattern": 2}]
+    theirs = {"id": "55", "name": "Mine", "dose_g": 18, "ratio": "1:16", "pours": pours}
+    coord = _make()
+    await coord.async_replace_recipe({**theirs, "grind_size": 60})
+    [changed] = coord.store.async_replace.await_args.args
+    coord = _make(stored=[changed])
+    coord._cloud.list_recipes = AsyncMock(return_value=[theirs])
+    coord._cloud.update_recipe = AsyncMock()
+    assert await coord.async_local_only_recipes(1, "t") == [changed]
+    await coord.async_finalize_login(**LOGIN)
+    coord._cloud.update_recipe.assert_awaited_once_with(1, "t", "55", changed)
+    coord._cloud.create_recipe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_edit_leaves_the_account_s_recipe_in_sight() -> None:
+    edited = {**CLOUD_RECIPE, "grind_size": 60, "changed_signed_out": True}
+    coord = _make(stored=[edited])
+    coord._cloud.list_recipes = AsyncMock(return_value=[CLOUD_RECIPE])
+    coord._cloud.update_recipe = AsyncMock(side_effect=XBloomAPIError("busy"))
+    coord.archive.async_add = AsyncMock()
+    assert await coord.async_finalize_login(**LOGIN) == ["Cloud Blend"]
+    archived = coord.archive.async_add.await_args.args[0]
+    assert archived["id"] != CLOUD_RECIPE["id"] and "changed_signed_out" not in archived

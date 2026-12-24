@@ -47,11 +47,14 @@ from .const import (
     DOMAIN,
 )
 from .storage import (
+    CHANGED_SIGNED_OUT,
     CLOUD_KEPT,
     CLOUD_NONE,
     CLOUD_REMOVED,
     XBloomRecipeArchive,
     XBloomRecipeStore,
+    changed_here,
+    own_copy,
 )
 from .tool_common import fail, refuse
 from xbloom.cloud import (
@@ -313,7 +316,7 @@ class XBloomCoordinator(DataUpdateCoordinator):
                 await self._cloud_op(session.create_recipe(recipe))
             await self._refresh_after_recipe_write()
             return
-        await self.store.async_replace(recipe)
+        await self.store.async_replace(changed_here(recipe))
         await self._refresh_after_recipe_write()
 
     # ------------------------------------------------------------------ #
@@ -437,14 +440,18 @@ class XBloomCoordinator(DataUpdateCoordinator):
         held = [_as_uploaded(r) for r in cloud]
         return [
             r for r in await self.store.async_load()
-            if str(r.get("id") or "") not in cloud_ids
+            if (str(r.get("id") or "") not in cloud_ids or r.get(CHANGED_SIGNED_OUT))
             and ((body := _as_uploaded(r)) is None or body not in held)
         ]
 
     async def _upload_local(self, member_id: int, token: str, refused: list[str]) -> None:
+        in_cloud = {str(r.get("id")) for r in await self._cloud.list_recipes(member_id, token)}
         for recipe in await self.async_local_only_recipes(member_id, token):
             try:
-                await self._cloud.create_recipe(member_id, token, recipe)
+                if str(recipe.get("id")) in in_cloud:
+                    await self._cloud.update_recipe(member_id, token, str(recipe["id"]), recipe)
+                else:
+                    await self._cloud.create_recipe(member_id, token, recipe)
             except (XBloomAuthError, ValueError):
                 raise  # a sign-in or an answer that failed, not this recipe
             except XBloomAPIError as err:
@@ -452,7 +459,8 @@ class XBloomCoordinator(DataUpdateCoordinator):
                     "xbloom cloud: uploading local recipe %r failed, so it was archived: %s",
                     recipe.get("name"), err,
                 )
-                await self.archive.async_add(recipe, dt_util.utcnow().isoformat(), CLOUD_NONE)
+                await self.archive.async_add(
+                    own_copy(recipe), dt_util.utcnow().isoformat(), CLOUD_NONE)
                 refused.append(str(recipe.get("name")))
             await self.store.async_delete(recipe["id"])
 

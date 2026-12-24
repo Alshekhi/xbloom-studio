@@ -28,9 +28,9 @@ async def test_a_second_recipe_of_a_name_is_numbered_not_put_in_its_place():
 
 
 async def test_replacing_by_name_when_asked_keeps_the_id():
-    store = _store({"id": "1", "name": "Kenya", "dose_g": 15})
+    store = _store({"id": "local-1", "name": "Kenya", "dose_g": 15})
     await store.async_add({"name": "Kenya", "dose_g": 18}, replace=True)
-    assert await store.async_load() == [{"id": "1", "name": "Kenya", "dose_g": 18}]
+    assert await store.async_load() == [{"id": "local-1", "name": "Kenya", "dose_g": 18}]
 
 
 async def test_every_recipe_has_an_id_of_its_own():
@@ -139,8 +139,8 @@ async def test_a_recipe_out_of_sight_is_neither_replaced_nor_in_the_way():
 
 
 async def test_replacing_by_name_saves_the_name_without_its_spaces():
-    store = _store({"id": "1", "name": "Kenya"})
-    assert (await store.async_add({"name": " Kenya "}, replace=True)) == {"id": "1", "name": "Kenya"}
+    store = _store({"id": "local-1", "name": "Kenya"})
+    assert (await store.async_add({"name": " Kenya "}, replace=True)) == {"id": "local-1", "name": "Kenya"}
 
 
 async def test_every_id_is_text_in_the_library_and_the_archive():
@@ -196,3 +196,32 @@ async def test_an_assistant_saving_bypass_water_replaces_nothing_and_hears_the_n
     scaled = await ACTIONS["save_scaled_recipe"].run(
         machine, {"new_name": "Morning", "dose": 18, "ratio": 16, "grind_size": 50})
     assert scaled["new_name"] == "Morning 2"
+
+
+async def test_replacing_an_account_recipe_while_signed_out_is_marked_as_a_change():
+    store = _store({"id": "900", "name": "Kenya"}, {"id": "local-1", "name": "Mine"})
+    assert (await store.async_add({"name": "Kenya"}, replace=True))["changed_signed_out"]
+    assert "changed_signed_out" not in await store.async_add({"name": "Mine"}, replace=True)
+
+
+@pytest.mark.parametrize("ratio, kept", [("1:16", False), ("1:15", True)])
+def test_a_rounded_ratio_its_own_pours_disagree_with_is_dropped(ratio, kept):
+    from custom_components.xbloom.recipe_edit import with_exact_ratio
+    recipe = {**APP_RECIPE, "ratio": ratio}
+    recipe["pours"] = [{**recipe["pours"][0], "volume_ml": v} for v in (100.0, 191.6)]
+    assert ("ratio" in with_exact_ratio(recipe)) is kept
+    built = recipe_build.build({"name": "T", "cup_type": "Other", "dose_g": 18, "ratio": 16}).recipe
+    assert with_exact_ratio(built) == built
+
+
+@pytest.mark.parametrize("dose, refused", [(20.0, False), (22.0, True)])
+async def test_a_scaled_copy_may_keep_the_dose_the_recipe_has(mock_config_entry, dose, refused):
+    from homeassistant.exceptions import ServiceValidationError
+    handlers, coordinator = await _handlers(mock_config_entry)
+    coordinator.data = [{**APP_RECIPE, "dose_g": 20.0}]   # an Omni takes 5 to 18 g
+    call = _call(new_name="N", recipe_name="App Recipe", dose=dose, ratio=16.0, grind_size=50)
+    if refused:
+        with pytest.raises(ServiceValidationError):
+            await handlers["save_scaled_recipe"](call)
+    else:
+        assert (await handlers["save_scaled_recipe"](call))["ok"]

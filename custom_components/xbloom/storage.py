@@ -37,6 +37,26 @@ def _new_id() -> str:
     return f"local-{uuid.uuid4()}"
 
 
+# On a recipe of the account's that was changed here while signed out.
+CHANGED_SIGNED_OUT = "changed_signed_out"
+
+
+def changed_here(recipe: dict) -> dict:
+    """A recipe as saved by an edit made while signed out.
+
+    The next sign-in must not put the account's copy over it without asking.
+    """
+    if recipe.get("id") and not str(recipe["id"]).startswith("local-"):
+        return {**recipe, CHANGED_SIGNED_OUT: True}
+    return recipe
+
+
+def own_copy(recipe: dict) -> dict:
+    """A copy that no longer stands for the account's recipe: the archive hides
+    whatever has the id it holds."""
+    return {**{k: v for k, v in recipe.items() if k != CHANGED_SIGNED_OUT}, "id": _new_id()}
+
+
 def _with_ids(recipes: list[dict]) -> list[dict]:
     """The recipes, each with a text id no other has: earlier versions saved some without."""
     seen: set[str] = set()
@@ -107,7 +127,7 @@ class XBloomRecipeStore:
             (i for i, r in seen.items() if str(r.get("name") or "").strip() == name), None
         )
         if existing_idx is not None and replace:
-            saved = {**recipe, "name": name, "id": recipes[existing_idx]["id"]}
+            saved = changed_here({**recipe, "name": name, "id": recipes[existing_idx]["id"]})
             recipes[existing_idx] = saved
             _LOGGER.info("xbloom store: replaced existing recipe %r", name)
         else:
