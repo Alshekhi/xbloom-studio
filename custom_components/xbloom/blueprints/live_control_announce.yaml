@@ -128,6 +128,16 @@ variables:
     {%- if 'grind_size' in c -%}
       {%- set parts.items = parts.items + [('الطحن ' ~ num(c.grind_size.now)) if lang == 'ar' else ('grind ' ~ num(c.grind_size.now))] -%}
     {%- endif -%}
+    {%- if 'temperature' in c -%}
+      {#- 20 and 98 are the machine's RT and BP settings, not degrees. -#}
+      {%- set t = c.temperature.now | float -%}
+      {%- if lang == 'ar' -%}
+        {%- set said = 'الماء بحرارة الغرفة' if t == 20 else 'الماء بدرجة الغليان' if t == 98 else 'الحرارة ' ~ num(t) -%}
+      {%- else -%}
+        {%- set said = 'room temperature water' if t == 20 else 'boiling water' if t == 98 else 'temperature ' ~ num(t) -%}
+      {%- endif -%}
+      {%- set parts.items = parts.items + [said] -%}
+    {%- endif -%}
     {%- if 'use_grinder' in c -%}
       {%- if c.use_grinder.now -%}
         {%- set parts.items = parts.items + ['المطحنة تعمل' if lang == 'ar' else 'grinder on'] -%}

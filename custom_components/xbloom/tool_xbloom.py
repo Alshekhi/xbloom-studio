@@ -44,8 +44,10 @@ from .coffee_lab.inventory import kind_of_cup
 from .community import HUB_LONG, hub_share_url, hub_text, hub_texts
 from .coffee_lab.lab import CoffeeLab
 from .const import DOMAIN
-from .prepare import changes_from_recipe
-from .tool_common import Spec, check_arguments as _check, describe as _describe, fail, refuse
+from .prepare import changes_from_recipe, first_pour_temperature, moved_temperature
+from .tool_common import (
+    Spec, check_arguments as _check, check_temperature, describe as _describe, fail, refuse,
+)
 
 DEFAULT_HISTORY_DAYS = 7
 
@@ -573,6 +575,8 @@ async def save_scaled_recipe(machine: Machine, args: dict[str, Any]) -> dict[str
         "ratio": args["ratio"],
         "grind_size": args["grind_size"],
     }
+    if args.get("temperature") is not None:
+        data["temperature"] = args["temperature"]
     if args.get("name"):
         data["recipe_name"] = await _resolve_recipe_name(machine, args["name"])
     response = await machine.ask("save_scaled_recipe", data)
@@ -617,6 +621,14 @@ def _brew_failure(data: dict[str, Any]) -> HomeAssistantError:
 _PICKED = (("dose", "xbloom_brew_dose"), ("ratio", "xbloom_brew_ratio"), ("grind_size", "xbloom_brew_grind"))
 
 
+def _picked_temperature(machine: Machine) -> float | None:
+    """What First Pour Temperature was moved to, or None when it is the recipe's own."""
+    return moved_temperature(
+        machine.attributes("number", "xbloom_first_pour_temperature").get("pour_temperatures_c"),
+        machine.attributes("select", "xbloom_recipe_select").get("pours"),
+    )
+
+
 def _preparation(machine: Machine) -> dict[str, Any]:
     """What the machine is being made ready for, and how far it has got."""
     recipe = machine.state("select", "xbloom_recipe_select")
@@ -629,11 +641,17 @@ def _preparation(machine: Machine) -> dict[str, Any]:
         value = machine.state("number", unique_id)
         if value is not None:
             facts[key] = int(float(value)) if key == "grind_size" else float(value)
+    saved = machine.attributes("select", "xbloom_recipe_select")
+    temperature = _picked_temperature(machine)
+    if temperature is None:
+        temperature = first_pour_temperature(saved.get("pours"))
+    if temperature is not None:
+        facts["temperature"] = temperature
     facts["use_grinder"] = machine.state("switch", "xbloom_use_grinder") != "off"
     # What this brew changes from the saved recipe, so the assistant can say so.
     changed = changes_from_recipe(
-        machine.attributes("select", "xbloom_recipe_select"),
-        facts.get("dose"), facts.get("ratio"), facts.get("grind_size"), facts["use_grinder"],
+        saved, facts.get("dose"), facts.get("ratio"), facts.get("grind_size"), facts["use_grinder"],
+        temperature,
     )
     if changed:
         facts["changed_from_recipe"] = changed
@@ -655,7 +673,7 @@ async def prepare_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]
     data: dict[str, Any] = {}
     if args.get("name"):
         data["recipe_name"] = await _resolve_recipe_name(machine, args["name"])
-    for key in ("dose", "ratio", "grind_size", "use_preground"):
+    for key in ("dose", "ratio", "grind_size", "temperature", "use_preground"):
         if args.get(key) is not None:
             data[key] = args[key]
     if machine.lab is not None:
@@ -675,10 +693,13 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     # One path, whatever the request: the recipe is prepared — unless the
     # machine already holds exactly it — and then started. Only a share link,
     # which is not in the library and so cannot be picked, is brewed directly.
+    if args.get("temperature") is not None:
+        check_temperature(args["temperature"])   # before the bag is changed
     data: dict[str, Any] = _recipe_source(args)
     prepared = not data
     changes = {
-        k: args[k] for k in ("dose", "ratio", "grind_size", "use_preground") if args.get(k) is not None
+        k: args[k] for k in ("dose", "ratio", "grind_size", "temperature", "use_preground")
+        if args.get(k) is not None
     }
     if not data and args.get("name"):
         changes["name"] = args["name"]
@@ -692,7 +713,9 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     if args.get("notify_target"):
         data["notify_target"] = args["notify_target"]
         data["notify_progress"] = bool(args.get("notify_progress"))
-    overrides = {k: args[k] for k in ("dose", "ratio", "grind_size") if args.get(k) is not None}
+    overrides = {
+        k: args[k] for k in ("dose", "ratio", "grind_size", "temperature") if args.get(k) is not None
+    }
     if not prepared:
         data.update(overrides)
     bag = None
@@ -719,6 +742,8 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
             value = machine.state("number", unique_id)
             if value is not None:
                 data[key] = int(float(value)) if key == "grind_size" else float(value)
+        if (temperature := _picked_temperature(machine)) is not None:
+            data["temperature"] = temperature
 
     hass = machine.hass
     heard: list[Event] = []
@@ -1092,7 +1117,7 @@ ACTIONS: dict[str, Spec] = {
     "save_scaled_recipe": Spec(
         save_scaled_recipe,
         "a rescaled copy under a new name; name picks the source, else the "
-        "selected recipe",
+        "selected recipe. temperature is optional",
         ("new_name", "dose", "ratio", "grind_size"),
     ),
     "write_to_slot": Spec(
@@ -1106,7 +1131,7 @@ ACTIONS: dict[str, Spec] = {
     "start_brew": Spec(
         start_brew,
         "start a brew: a recipe by name, or the chosen one if none, or a "
-        "share_url/share_id. dose/ratio/grind_size apply to this brew only; "
+        "share_url/share_id. dose/ratio/grind_size/temperature apply to this brew only; "
         "use_preground skips the grinder. The machine is made ready first when "
         "it is not already. Waits for the machine to take the brew: outcome "
         "`started`, or `pending` if it has not answered yet — then read "
@@ -1115,9 +1140,9 @@ ACTIONS: dict[str, Spec] = {
     "prepare_brew": Spec(
         prepare_brew,
         "choose a recipe by name, or keep the chosen one, with dose/ratio/"
-        "grind_size/use_preground, and make the machine ready without brewing. "
+        "grind_size/temperature/use_preground, and make the machine ready without brewing. "
         "Before calling it, confirm the recipe with the person and ask whether to "
-        "change the dose, ratio or grind, unless they already said. "
+        "change the dose, ratio, grind or temperature, unless they already said. "
         "Takes several seconds and answers once it is ready, with the recipe, "
         "settings, what differs from the saved recipe, and the bag, or says why "
         "not. To adjust before starting, call it again with just the new "
@@ -1252,7 +1277,12 @@ ARGUMENTS: dict[str, tuple[Any, str]] = {
     "ratio": (vol.Coerce(float), "Brew ratio as its denominator: 16 means 1:16."),
     "grind_size": (vol.Coerce(int), "Grind setting."),
     "speed": (vol.Coerce(int), "Grinder speed in RPM."),
-    "temperature": (vol.Coerce(float), "Water temperature, for standalone_brew only."),
+    "temperature": (
+        vol.Coerce(float),
+        "Water temperature in °C. For start_brew, prepare_brew and save_scaled_recipe: the "
+        "first pour's, the other pours moving by the same amount; whole degrees 40-95, or "
+        "20 for RT and 98 for BP. For standalone_brew: the water poured.",
+    ),
     "pattern": (
         vol.In(list(spec.PATTERN_NAMES)),
         "Pour pattern, for standalone_brew only; a recipe sets it per pour.",

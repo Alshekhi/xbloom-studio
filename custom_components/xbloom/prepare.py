@@ -27,6 +27,8 @@ from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
+from xbloom import spec
+
 from .coffee_lab.inventory import kind_of_cup
 from .const import SIGNAL_TASTE
 
@@ -37,12 +39,13 @@ BAG = "select.xbloom_studio_coffee_bag"
 DOSE = "number.xbloom_studio_brew_dose"
 RATIO = "number.xbloom_studio_brew_ratio"
 GRIND = "number.xbloom_studio_brew_grind_size"
+TEMPERATURE = "number.xbloom_studio_first_pour_temperature"
 USE_GRINDER = "switch.xbloom_studio_use_grinder"
 CONNECT = "switch.xbloom_studio_connect"
 IN_RANGE = "binary_sensor.xbloom_studio_in_range"
 BREW_STATUS = "sensor.xbloom_studio_brew_status"
 
-WATCHED = [RECIPE, BAG, DOSE, RATIO, GRIND, USE_GRINDER]
+WATCHED = [RECIPE, BAG, DOSE, RATIO, GRIND, TEMPERATURE, USE_GRINDER]
 # After a brew that made no coffee Connect stays on for the next pick; with no
 # pick this long after, it is let go, so the app can have the machine back.
 IDLE_RELEASE_S = 300
@@ -72,14 +75,43 @@ def signal_prepared(entry_id: str) -> str:
     return f"xbloom_prepared_{entry_id}"
 
 
+def first_pour_temperature(pours: Any) -> float | None:
+    """The temperature a recipe's first pour is saved with, in °C as sent."""
+    try:
+        return float(pours[0]["temperature_c"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
+def temperature_slider_value(temperature_c: float) -> int:
+    """Where First Pour Temperature stands for a temperature as sent: 39 is RT, 96 is BP."""
+    return spec.brew_temp_wire_to_display(spec.brew_temp_snap(temperature_c))
+
+
+def moved_temperature(brew_temperatures: Any, pours: Any) -> float | None:
+    """The first pour's temperature to send, or None when it is the recipe's own.
+
+    `brew_temperatures` is First Pour Temperature's `pour_temperatures_c`. The
+    slider's position is not enough: a recipe saved at 97 stands at 95 before
+    anyone has asked for 95.
+    """
+    saved = first_pour_temperature(pours)
+    try:
+        asked = float(brew_temperatures[0])
+    except (IndexError, TypeError, ValueError):
+        return None
+    return None if saved is None or asked == saved else asked
+
+
 def changes_from_recipe(
     saved: Mapping[str, Any], dose: float | None, ratio: float | None,
-    grind_size: int | None, use_grinder: bool | None,
+    grind_size: int | None, use_grinder: bool | None, temperature: float | None = None,
 ) -> dict[str, dict[str, Any]]:
     """What a brew changes from the recipe as saved: {field: {saved, now}}.
 
     The water is not a setting of its own — it follows the dose and the ratio —
     but it is what changes in the cup, so it is given whenever either does.
+    `temperature` is the first pour's; the others move with it.
     """
     changes: dict[str, dict[str, Any]] = {}
     for key, attr, now in (
@@ -93,11 +125,24 @@ def changes_from_recipe(
             "now": round(float(dose if dose is not None else saved["dose_g"])
                          * float(ratio if ratio is not None else saved["water_ratio"])),
         }
+    saved_temperature = first_pour_temperature(saved.get("pours"))
+    if None not in (temperature, saved_temperature) and temperature != saved_temperature:
+        changes["temperature"] = {"saved": saved_temperature, "now": temperature}
     # A recipe marks pre-ground coffee as grinder_size_enabled 2.
     saved_grinder = saved.get("grinder_size_enabled") != 2
     if use_grinder is not None and use_grinder != saved_grinder:
         changes["use_grinder"] = {"saved": saved_grinder, "now": use_grinder}
     return changes
+
+
+def picked_temperature(hass: HomeAssistant) -> float | None:
+    """The dashboard's temperature for this brew, or None when it is the recipe's own."""
+    slider, recipe = hass.states.get(TEMPERATURE), hass.states.get(RECIPE)
+    if slider is None or recipe is None:
+        return None
+    return moved_temperature(
+        slider.attributes.get("pour_temperatures_c"), recipe.attributes.get("pours"),
+    )
 
 
 def dashboard_brew(hass: HomeAssistant) -> dict:
@@ -113,6 +158,8 @@ def dashboard_brew(hass: HomeAssistant) -> dict:
             data[key] = cast(st.state)
         except (TypeError, ValueError):
             continue
+    if (temperature := picked_temperature(hass)) is not None:
+        data["temperature"] = temperature
     return data
 
 

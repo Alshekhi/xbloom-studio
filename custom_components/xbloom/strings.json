@@ -883,6 +883,9 @@
       "brew_dose": {
         "name": "Brew Dose"
       },
+      "first_pour_temperature": {
+        "name": "First Pour Temperature"
+      },
       "coffee_lab_coffee_stock_level": {
         "name": "Coffee stock level"
       },
@@ -1574,6 +1577,10 @@
           "name": "Grind size override",
           "description": "One-off grind size for this brew only (1–80, lower is finer). Leave blank to use the recipe's own grind size."
         },
+        "temperature": {
+          "name": "Temperature override (°C)",
+          "description": "One-off water temperature for this brew only: the first pour lands on it and the other pours move by the same amount. 40–95, or 20 for RT and 98 for BP. Leave blank to use the recipe's own temperatures."
+        },
         "bean_id": {
           "name": "Bag",
           "description": "Coffee Lab only: the id of the bag this brew's coffee comes from. Leave blank to use the selected bag."
@@ -1912,6 +1919,10 @@
         "grind_size": {
           "name": "Grind size",
           "description": "Grind size for the new recipe (1–80, lower is finer)."
+        },
+        "temperature": {
+          "name": "Temperature (°C)",
+          "description": "Temperature of the new recipe's first pour; the other pours move by the same amount. 40–95, or 20 for RT and 98 for BP. Leave blank to keep the source recipe's temperatures."
         },
         "recipe_name": {
           "name": "Source recipe name",

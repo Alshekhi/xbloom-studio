@@ -536,3 +536,20 @@ async def test_a_start_announces_itself_not_what_it_sent(rig_factory):
     await rig.preparer.async_settled()
     await rig.settle()
     assert _announced(rig) == []
+
+
+@pytest.mark.parametrize("brewing, saved, sent", [
+    ([90.0, 82.0], 93, 90.0), ([93.0], 93, None), ([97], 97, None), ([95.0], 97, 95.0),
+    ([], 93, None), (None, 93, None), ([90.0], None, None),
+])
+def test_only_a_temperature_that_differs_is_sent(brewing, saved, sent):
+    assert prep.moved_temperature(brewing, [{"temperature_c": saved}]) == sent
+
+
+def test_the_first_pours_temperature_is_a_change():
+    saved = {"pours": [{"temperature_c": 93}, {"temperature_c": 85}]}
+    assert prep.changes_from_recipe(saved, None, None, None, None, 90.0) == {
+        "temperature": {"saved": 93, "now": 90.0},
+    }
+    assert prep.changes_from_recipe(saved, None, None, None, None, 93.0) == {}
+    assert prep.changes_from_recipe({}, None, None, None, None, 93.0) == {}

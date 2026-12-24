@@ -593,6 +593,7 @@ def brew_view(t: dict) -> dict:
             slider(f"number.{E}_brew_grind_size", visibility=[is_(f"switch.{E}_use_grinder", "on")]),
             slider(f"number.{E}_brew_ratio"),
             slider(f"number.{E}_brew_dose", visibility=present(f"number.{E}_brew_dose")),
+            slider(f"number.{E}_first_pour_temperature"),
             {"type": "markdown", "content": (
                 f"{{% set rdose = state_attr('select.{E}_recipe','dose_g') | float(0) %}}\n"
                 f"{{% set dose = states('number.{E}_brew_dose') | float(rdose) %}}\n"
@@ -615,12 +616,13 @@ def brew_view(t: dict) -> dict:
                 "{% set ns = namespace(orig=0) %}\n"
                 "{% for p in pours %}{% set ns.orig = ns.orig + (p.volume_ml | float(0)) %}{% endfor %}\n"
                 "{% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}\n"
+                f"{{% set temps = state_attr('number.{E}_first_pour_temperature','pour_temperatures_c') or [] %}}\n"
                 f"{{% set tu = states('select.{E}_temperature_unit') %}}\n"
                 f"{{% set wu = states('select.{E}_weight_unit') %}}\n"
                 f"{{% if pours %}}| {t['pour']} | {t['water']} | {t['temp']} |\n|:--:|:--:|:--:|\n"
                 "{% for p in pours %}| {{ loop.index }} | {% set v = (p.volume_ml | float(0)) * factor %}"
                 "{% if wu == 'oz' %}{{ (v * 0.033814) | round(2) }} oz{% else %}{{ v | round(0) | int }} " + t["ml"] + "{% endif %} | "
-                "{% set c = p.temperature_c | float(0) %}{% if tu == 'f' %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F"
+                "{% set c = temps[loop.index0] | default(p.temperature_c, true) | float(0) %}{% if tu == 'f' %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F"
                 "{% else %}{{ c | round(0) | int }}°C{% endif %} |\n"
                 f"{{% endfor %}}{{% else %}}_{t['pick_recipe']}_{{% endif %}}"
             )},

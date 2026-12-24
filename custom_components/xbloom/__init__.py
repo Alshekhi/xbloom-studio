@@ -56,16 +56,19 @@ from .coffee_lab.notion import Databases, NotionClient, NotionStore
 from .coffee_lab.store import UnknownBean
 from .prepare import (
     changes_from_recipe,
+    first_pour_temperature,
     reset_taste,
+    temperature_slider_value,
     DOSE as PREP_DOSE,
     GRIND as PREP_GRIND,
     RATIO as PREP_RATIO,
     RECIPE as PREP_RECIPE,
+    TEMPERATURE as PREP_TEMPERATURE,
     USE_GRINDER as PREP_USE_GRINDER,
     BrewPreparer,
     PrepareRefused,
 )
-from .tool_common import refuse, require_machine_control
+from .tool_common import check_temperature, refuse, require_machine_control
 from .coffee_lab.history import ChartFeed
 from .coffee_lab.services import async_register_lab_services
 from .coordinator import XBloomCoordinator
@@ -100,6 +103,14 @@ def _describe_errors(errors: dict[str, str]) -> str:
     or REST callers that only surface a single message.
     """
     return "; ".join(f"{field}: {key}" for field, key in sorted(errors.items()))
+
+
+def _at_temperature(recipe: dict, temperature: float) -> dict:
+    """The recipe with its first pour at `temperature` and the others moved with it."""
+    from xbloom.brew_scale import with_first_pour_temperature
+
+    check_temperature(temperature)
+    return with_first_pour_temperature(recipe, temperature)
 
 
 def _refused(err) -> HomeAssistantError:
@@ -977,13 +988,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 log_label, _ovr_dose, _ovr_ratio, _ovr_grind,
             )
         if data.get("temperature") is not None:
-            from xbloom.brew_scale import with_first_pour_temperature
-            try:
-                recipe = with_first_pour_temperature(recipe, data["temperature"])
-            except ValueError as err:
-                raise refuse(
-                    "temperature_out_of_range", temperature=f"{data['temperature']:g}",
-                ) from err
+            recipe = _at_temperature(recipe, data["temperature"])
             _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
         return recipe, recipe_name, saved
 
@@ -1066,6 +1071,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             "changes": changes_from_recipe(
                 saved, recipe.get("dose_g"), recipe.get("water_ratio"), recipe.get("grinder_size"),
                 recipe.get("grinder_size_enabled") != 2,
+                first_pour_temperature(recipe.get("pours")),
             ),
         }
 
@@ -1096,6 +1102,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         change on the dashboard prepares from what was asked here. Answers only
         once the machine has accepted the recipe.
         """
+        temperature = call.data.get("temperature")
+        if temperature is not None:
+            check_temperature(temperature)   # before any pick is changed
         if name := call.data.get("recipe_name"):
             recipe_state = hass.states.get(PREP_RECIPE)
             options = recipe_state.attributes.get("options", []) if recipe_state else []
@@ -1128,6 +1137,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 await hass.services.async_call(
                     "number", "set_value", {"entity_id": entity_id, "value": call.data[key]}, blocking=True,
                 )
+        if temperature is not None:
+            await hass.services.async_call(
+                "number", "set_value",
+                {"entity_id": PREP_TEMPERATURE, "value": temperature_slider_value(temperature)},
+                blocking=True,
+            )
         try:
             if call.data.get("wait", True):
                 await preparer.async_prepare_now()
@@ -2501,6 +2516,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             vol.Optional("dose"): vol.Coerce(float),
             vol.Optional("ratio"): vol.Coerce(float),
             vol.Optional("grind_size"): vol.Coerce(int),
+            vol.Optional("temperature"): vol.Coerce(float),
             vol.Optional("bean_id"): str,
             vol.Optional("unattributed"): bool,
             # False: answer once preparing has started; Recipe Ready says how
@@ -2738,7 +2754,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
     async def handle_save_scaled_recipe(call) -> dict:
         """Brew customizer 'Save as new recipe': scale the selected recipe by the
-        customizer's dose/ratio/grind and save it as a NEW recipe (local when
+        customizer's dose/ratio/grind/temperature and save it as a NEW recipe (local when
         logged out; cloud + local mirror when logged in). Never overwrites the
         source (the id is stripped)."""
         from xbloom.brew_scale import scale_recipe
@@ -2758,6 +2774,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             ratio=float(call.data["ratio"]),
             grind_size=int(call.data["grind_size"]),
         )
+        if call.data.get("temperature") is not None:
+            scaled = _at_temperature(scaled, call.data["temperature"])
         scaled["name"] = new_name
         scaled.pop("id", None)          # a NEW recipe, not an overwrite
         coordinator = entry.runtime_data.coordinator
@@ -2942,6 +2960,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             vol.Required("dose"): vol.Coerce(float),
             vol.Required("ratio"): vol.Coerce(float),
             vol.Required("grind_size"): vol.Coerce(int),
+            vol.Optional("temperature"): vol.Coerce(float),
             vol.Optional("recipe_name"): str,
         }),
         supports_response=SupportsResponse.ONLY,

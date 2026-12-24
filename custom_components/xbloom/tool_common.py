@@ -13,6 +13,8 @@ from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
+from xbloom import spec
+
 from .const import DOMAIN
 
 
@@ -25,6 +27,12 @@ def refuse(key: str, **placeholders: Any) -> ServiceValidationError:
         translation_domain=DOMAIN, translation_key=key,
         translation_placeholders=_placeholders(placeholders),
     )
+
+
+def check_temperature(temperature_c: float) -> None:
+    """Refuse a temperature the brewer has no setting for."""
+    if not spec.brew_temp_is_settable(temperature_c):
+        raise refuse("temperature_out_of_range", temperature=f"{temperature_c:g}")
 
 
 def fail(key: str, **placeholders: Any) -> HomeAssistantError:

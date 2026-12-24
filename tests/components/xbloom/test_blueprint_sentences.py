@@ -171,3 +171,19 @@ def test_a_pour_caught_up_after_a_link_drop_says_nothing(lang):
     said = render(BREW, _pour(3, 2, caught_up=True),
                   inputs={"language": lang, "announce_pours": True})
     assert said["message"].strip() == ""
+
+
+@pytest.mark.parametrize("now, lang, expected", [
+    (90.0, "ar", "وصلت وصفة Kenya، الحرارة 90"),
+    (90.0, "en", "Kenya is ready on the machine: temperature 90"),
+    (20.0, "ar", "وصلت وصفة Kenya، الماء بحرارة الغرفة"),
+    (20.0, "en", "Kenya is ready on the machine: room temperature water"),
+    (98.0, "ar", "وصلت وصفة Kenya، الماء بدرجة الغليان"),
+    (98.0, "en", "Kenya is ready on the machine: boiling water"),
+])
+def test_a_changed_temperature_is_said_when_the_recipe_reaches_the_machine(now, lang, expected):
+    trigger = bus_event("prepared", recipe_name="Kenya",
+                        changes={"temperature": {"saved": 93.0, "now": now}})
+    trigger["event"]["event_type"] = "xbloom_recipe_prepared"
+    said = render("live_control_announce.yaml", trigger, inputs={"language": lang})
+    assert said["message"].strip() == expected
