@@ -50,7 +50,6 @@ from .const import (
     CONF_NOTION_BREWS,
     CONF_NOTION_PAGE,
     CONF_NOTION_TOKEN,
-    CONF_ENABLE_FLASHING,
     CONF_CLOUD_EMAIL,
     CONF_CLOUD_MEMBER_ID,
     CONF_CLOUD_PASSWORD,
@@ -378,7 +377,6 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 "coffee_lab",
                 "brew_stories",
                 *callback_options,
-                "firmware_flashing",
                 "done",
             ],
         )
@@ -773,31 +771,6 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="remove_callback_target",
             data_schema=vol.Schema({vol.Required("name"): vol.In(sorted(targets))}),
-        )
-
-    async def async_step_firmware_flashing(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Arm/disarm the firmware Install button (off by default)."""
-        entry = self.config_entry
-        current = bool(entry.data.get(CONF_ENABLE_FLASHING))
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            enabled = bool(user_input.get("enable"))
-            self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, CONF_ENABLE_FLASHING: enabled}
-            )
-            # Reload so the Firmware entity's Install button reflects the change.
-            self.hass.async_create_task(
-                self.hass.config_entries.async_reload(entry.entry_id)
-            )
-            return self.async_create_entry(title="", data={"_flashing": enabled})
-
-        return self.async_show_form(
-            step_id="firmware_flashing",
-            data_schema=vol.Schema({
-                vol.Required("enable", default=current): selector.BooleanSelector(),
-            }),
         )
 
     # ------------------------------------------------------------------ #

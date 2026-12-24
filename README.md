@@ -18,7 +18,7 @@ An **optional** xBloom account adds cloud recipe sync and a firmware-update chec
 - **Community recipes** — search the Studio recipes people shared on xBloom's community hub, read one in full, and add it to your library, with no account. Signed in to your xBloom account, also the app's For You, Trending and Tea recipes for your account.
 - **Brew customizer** — scale a saved recipe on the fly (dose, ratio, grind size, temperature) for a one-off brew, or save the scaled result as a brand-new recipe. **Taste** — less sour or less bitter — moves the grind for one brew without touching the recipe.
 - **Optional cloud sync** — sign in with your xBloom account to make the cloud the home for your recipes. Your account's recipes appear in Home Assistant (both your own and ones you saved from shared links, tagged with a `shared` attribute), and create/edit/delete write straight back to the cloud, so they show up in the iOS app too. On first sign-in, choose to upload your existing local recipes or discard them. Sign out any time to fall back to the local library.
-- **Firmware update** *(cloud + Bluetooth)* — when signed in, a Firmware entity compares the machine's installed firmware (read over Bluetooth) against the latest version xBloom publishes, with release notes. Pressing **Install** downloads the firmware from xBloom, verifies its MD5, and flashes it over Bluetooth, acknowledged block by block and verified byte-for-byte against a real captured update. It's off until you enable it in the Configure menu. **⚠️ See [Firmware updates](docs/firmware-updates.md) before turning it on.**
+- **Firmware version** *(cloud + Bluetooth)* — when signed in, a Firmware entity compares the machine's installed firmware (read over Bluetooth) against the latest version xBloom publishes, with release notes. Install an update with the xBloom app.
 - **One-tap brewing** — start, pause, resume, or cancel a brew; brew with pre-ground coffee; write a recipe to one of the machine's on-device slots.
 - **Water warnings** — the machine only reports that its water is low; during a brew the integration works out whether the cup will still finish and how much water is missing, and the announcements and the dashboard say so.
 - **Standalone control** — run the grinder or brewer on their own, tare the scale, switch water source, and change the machine's on-screen units.
@@ -73,7 +73,6 @@ Recipes are managed after setup from the integration's **Configure** menu: add o
 - [AI assistants](docs/ai-assistants.md) — the tools for conversation agents and MCP clients.
 - [Automations](docs/automations.md) — the blueprints, and examples to write your own.
 - [Events](docs/events.md) — what the integration fires during a brew, and callbacks to services outside Home Assistant.
-- [Firmware updates](docs/firmware-updates.md) — read before turning the updater on.
 
 ## Dashboard
 
@@ -107,12 +106,6 @@ open, and the machine only accepts one connection at a time.
 
 **A recipe you added on your phone isn't in the list.** Choosing a bag reads the recipes again;
 without Coffee Lab, press **Refresh Recipes** on the Brew tab or the xBloom tab.
-
-## Firmware updates
-
-Firmware flashing is off by default, and it is the one feature here that can
-permanently damage your machine. Read [Firmware updates](docs/firmware-updates.md)
-before you turn it on.
 
 ## Disclaimer
 
