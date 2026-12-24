@@ -351,6 +351,10 @@ variables:
       {%- else -%}
         {%- if announce_recipe and recipe_name %}Cancelled {{ recipe_name }}{% else %}Brew cancelled{% endif -%}
       {%- endif -%}
+    {%- elif trigger.id == 'timeout' and trigger.event.data.get('reason') == 'connect_off' -%}
+      {%- if lang == 'ar' %}توقفت متابعة التحضير لأن الاتصال أُغلق{% else %}Connect was turned off, so the brew is no longer followed{% endif -%}
+    {%- elif trigger.id == 'timeout' and trigger.event.data.get('reason') == 'stop_failed' -%}
+      {%- if lang == 'ar' %}تعذر إلغاء التحضير، تحقق من الآلة{% else %}The brew could not be cancelled. Check the machine{% endif -%}
     {%- elif trigger.id == 'timeout' -%}
       {%- if lang == 'ar' %}لم تعلن الآلة انتهاء التحضير{% else %}The machine never said the brew finished{% endif -%}
     {#- A pour worked out after a link drop, not heard starting, may be over

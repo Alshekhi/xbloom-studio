@@ -54,6 +54,9 @@ class _FakeBle:
     async def brew(self, recipe):
         return None
 
+    async def send_command(self, name, frame, **_kw):
+        return True
+
     async def wait_for_completion(self, timeout=600.0):
         # Block forever (until the task is cancelled). This is the "stuck
         # brew" the guard must let the user escape from.

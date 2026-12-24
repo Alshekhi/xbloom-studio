@@ -425,6 +425,13 @@ class BrewPreparer:
     @callback
     def _idle_release(self, _now=None) -> None:
         self._idle_timer = None
+        status = self._hass.states.get(BREW_STATUS)
+        if self._brew_running():
+            return   # started without a pick; its own end lets Connect go
+        if status is not None and status.state in BUSY:
+            # One of the machine's own recipes, over the session's link.
+            self._idle_timer = async_call_later(self._hass, IDLE_RELEASE_S, self._idle_release)
+            return
         recipe = self._hass.states.get(RECIPE)
         if recipe is None or recipe.state in UNUSABLE:
             self._hass.async_create_task(self._release())
@@ -444,6 +451,10 @@ class BrewPreparer:
         """
         if not (self._sent or self.owns_connect):
             return
+        if self._brew_running():
+            # Nothing to take back from a brew under way; its end clears the picks.
+            self.owns_connect = False
+            return
         await self._take_back()
         self.owns_connect = False
         await self._clear_picks(bag=False)
@@ -452,8 +463,11 @@ class BrewPreparer:
         """A change of mind: take back what was sent, unpick the recipe.
 
         The bag stays picked — changing the recipe is not changing the coffee.
-        Connect goes off again only if this turned it on.
+        Connect goes off again only if this turned it on. A brew under way has
+        nothing left to take back: Cancel Brew stops it.
         """
+        if self._brew_running():
+            return
         await self._take_back()
         await self._clear_picks(bag=False)
         await self._release()
@@ -494,6 +508,10 @@ class BrewPreparer:
         self._cancel_idle_release()
         if not self.owns_connect:
             return
+        await self.async_close_link()
+
+    async def async_close_link(self) -> None:
+        """Turn Connect off without taking back what was sent."""
         self.owns_connect = False
         self._releasing = True
         try:

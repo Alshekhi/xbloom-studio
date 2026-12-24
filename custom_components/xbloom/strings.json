@@ -53,7 +53,6 @@
           "brew_stories": "Brew stories",
           "add_callback_target": "Add a callback target",
           "remove_callback_target": "Remove a callback target",
-          "firmware_flashing": "Firmware flashing (advanced)",
           "done": "Done"
         }
       },
@@ -62,13 +61,6 @@
         "description": "A Connect session holds the Bluetooth link open so Home Assistant can stream live readings and drive spoken announcements. That link lives on your Home Assistant host, not your phone, so it won't let go on its own when you close the dashboard. To avoid keeping the machine from the xBloom app, a session ends automatically after this many seconds of silence. Lower hands the machine back sooner; higher keeps live sessions alive longer. Default is 300 seconds (5 minutes).",
         "data": {
           "idle_timeout_s": "End the session after (seconds of silence)"
-        }
-      },
-      "firmware_flashing": {
-        "title": "Enable firmware flashing",
-        "description": "Off by default. When on, the Firmware entity gains an **Install** button that sends updates to the machine over Bluetooth. The transfer is verified byte-for-byte against a genuine xBloom update, but ⚠️ flashing firmware is inherently risky: if the Bluetooth link drops mid-update it can brick the machine, and this hasn't been tested on real hardware yet. Only turn it on if you accept that risk.",
-        "data": {
-          "enable": "Enable firmware flashing"
         }
       },
       "cloud_login": {
@@ -1120,6 +1112,12 @@
     "history_unavailable": {
       "message": "Brew history needs the Recorder integration."
     },
+    "pour_refused": {
+      "message": "The xBloom can't pour with these settings: {error}"
+    },
+    "setting_missing": {
+      "message": "{entity} has no value. Set it, then try again."
+    },
     "entity_missing": {
       "message": "An xBloom entity is missing ({entity}). Reload the integration."
     },
@@ -1200,9 +1198,6 @@
     },
     "version_none": {
       "message": "There is no version waiting to be kept."
-    },
-    "firmware_flashing_off": {
-      "message": "Firmware flashing is turned off. Turn it on in the integration's Configure menu first."
     },
     "brewer_invalid": {
       "message": "A brewer's name can't contain a comma or be longer than 100 characters."

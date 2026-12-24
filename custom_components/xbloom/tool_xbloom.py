@@ -746,6 +746,8 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     unsubscribe = [
         hass.bus.async_listen("xbloom_brew_started", _heard),
         hass.bus.async_listen("xbloom_brew_failed", _heard),
+        # Cancelled before the machine had it.
+        hass.bus.async_listen("xbloom_brew_stopped", _heard),
     ]
     try:
         run_id = (await machine.ask("start_brew", data)).get("run_id")
@@ -766,7 +768,9 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     facts: dict[str, Any] = {
         "run_id": run_id,
         # "pending": dispatched, and the machine has not yet said either way.
-        "outcome": "started" if event is not None else "pending",
+        "outcome": (
+            "pending" if event is None
+            else "cancelled" if event.event_type == "xbloom_brew_stopped" else "started"),
         "recipe": (event.data.get("recipe_name") if event is not None else None)
         or data.get("recipe_name"),
     }
@@ -1119,7 +1123,7 @@ ACTIONS: dict[str, Spec] = {
         "share_url/share_id. dose/ratio/grind_size/temperature apply to this brew only; "
         "use_preground skips the grinder. The machine is made ready first when "
         "it is not already. Waits for the machine to take the brew: outcome "
-        "`started`, or `pending` if it has not answered yet — then read "
+        "`started`, `cancelled` if someone cancelled it first, or `pending` if it has not answered yet — then read "
         "brew_status",
     ),
     "prepare_brew": Spec(

@@ -201,3 +201,16 @@ def test_the_rating_question_says_a_changed_temperature(value, saved, lang, expe
     [coffee] = render("rating_ask.yaml", bus_event("due", brews=brews),
                       inputs={"language": lang})["coffees"]
     assert expected in coffee.values()
+
+
+@pytest.mark.parametrize("reason, lang, expected", [
+    (None, "en", "The machine never said the brew finished"),
+    ("connect_off", "en", "Connect was turned off, so the brew is no longer followed"),
+    ("connect_off", "ar", "توقفت متابعة التحضير لأن الاتصال أُغلق"),
+    ("stop_failed", "en", "The brew could not be cancelled. Check the machine"),
+    ("stop_failed", "ar", "تعذر إلغاء التحضير، تحقق من الآلة"),
+])
+def test_an_unknown_ending_says_why_it_is_unknown(reason, lang, expected):
+    data = {"recipe_name": "Kenya", **({"reason": reason} if reason else {})}
+    said = render(BREW, bus_event("timeout", **data), inputs={"language": lang, **NAMED})
+    assert said["message"] == expected

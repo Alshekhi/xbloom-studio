@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -566,3 +566,39 @@ async def test_a_temperature_asked_for_where_the_slider_stands_prepares_again(ri
         }))
         await rig.settle()
         assert len(rig.prepared) == times
+
+
+async def test_connect_is_kept_while_a_brew_started_without_a_pick_runs(rig_factory):
+    rig = rig_factory()
+    rig.preparer.owns_connect = True
+    rig.hass.states_by_id[prep.RECIPE] = "unknown"
+    rig.preparer._brew_running = lambda: True
+    released = rig.preparer._release = AsyncMock()
+    rig.preparer._idle_release()
+    assert not released.called
+    # Nor is a quit sent to the machine when Connect is turned off by hand.
+    quit_ = rig.preparer._send_quit = AsyncMock()
+    rig.preparer._sent = True
+    await rig.preparer.async_undo()
+    quit_.assert_not_awaited()
+    assert rig.preparer.owns_connect is False
+
+
+async def test_cancelling_a_preparation_leaves_a_running_brew_alone(rig_factory):
+    rig = rig_factory()
+    rig.preparer._sent = rig.preparer.owns_connect = True
+    rig.preparer._brew_running = lambda: True
+    quit_, release = AsyncMock(), AsyncMock()
+    rig.preparer._send_quit, rig.preparer._release = quit_, release
+    await rig.preparer.async_cancel()
+    quit_.assert_not_awaited()
+    release.assert_not_awaited()
+
+
+async def test_connect_is_kept_while_the_machine_brews_its_own_recipe(rig_factory):
+    rig = rig_factory()
+    rig.hass.states_by_id[prep.RECIPE] = "unknown"
+    rig.hass.states_by_id[prep.BREW_STATUS] = "brewing"
+    release = rig.preparer._release = AsyncMock()
+    rig.preparer._idle_release()
+    assert not release.called and rig.delays[-1] == prep.IDLE_RELEASE_S, "asked again later"

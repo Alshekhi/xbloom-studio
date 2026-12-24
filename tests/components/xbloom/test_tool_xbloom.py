@@ -713,3 +713,14 @@ async def test_agent_machine_status_reports_the_amounts():
     facts = await ACTIONS["machine_status"].run(_machine(hass), {})
     assert facts == {"in_range": True, "machine_status": "no_water", "fault": True,
                      "water_left_ml": 70, "water_needed_ml": 188}
+
+
+async def test_a_start_someone_cancelled_first_is_not_called_pending():
+    hass = FakeHass(
+        responses={"start_brew": {"run_id": "r1"}},
+        on_call=lambda h, svc: svc == "start_brew" and h.fire(
+            "xbloom_brew_stopped", {"recipe_name": "Kenya", "run_id": "r1", "by": "home_assistant"}
+        ),
+    )
+    facts = await ACTIONS["start_brew"].run(_machine(hass), {})
+    assert facts["outcome"] == "cancelled"
