@@ -34,6 +34,16 @@ def test_a_refusal_with_no_recipe_or_amount_still_reads_whole(lang, expected):
 
 
 @pytest.mark.parametrize("lang, expected", [
+    ("ar", "تعذر تحضير Water test، ردت الآلة بخطأ"),
+    ("en", "Could not brew Water test: the machine answered with an error"),
+])
+def test_a_start_the_machine_answers_with_an_error_says_so(lang, expected):
+    said = render(BREW, bus_event("failed", reason="command_error", recipe_name="Water test"),
+                  inputs={"language": lang, **NAMED})
+    assert said["message"] == expected
+
+
+@pytest.mark.parametrize("lang, expected", [
     ("ar", "انتهى تحضير Kenya، واستغرق دقيقتين و52 ثانية. "
            "بقي نحو 140 مليلترًا من الماء، أضف ماءً قبل الكوب القادم"),
     ("en", "Finished preparing Kenya. It took 2 minutes and 52 seconds. "

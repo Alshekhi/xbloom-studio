@@ -154,6 +154,7 @@ variables:
       'not_on_home_screen': ('the machine is not on its standby screen', 'الآلة ليست على شاشة الانتظار'),
       'no_water': ('not enough water', 'الماء لا يكفي'),
       'recipe_rejected': ('the machine did not accept the recipe', 'لم تقبل الآلة الوصفة'),
+      'command_error': ('the machine answered with an error', 'ردت الآلة بخطأ'),
       'no_reply': ('the device did not answer', 'لم يرد الجهاز'),
     } -%}
     {%- if reason in reasons -%}{{ reasons[reason][1] if lang == 'ar' else reasons[reason][0] }}{%- endif -%}

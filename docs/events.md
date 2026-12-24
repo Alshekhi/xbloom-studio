@@ -74,6 +74,8 @@ the step as `step`:
 - `not_on_home_screen` — the machine is not on its standby screen.
 - `no_water` — the tank is short of water.
 - `recipe_rejected` — the machine did not accept the recipe.
+- `command_error` — the machine answered the step with an error code instead of
+  its usual reply, and gives no reason.
 - `no_reply` — the machine never answered the step, or its replies could not
   be read.
 
