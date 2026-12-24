@@ -30,7 +30,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .ble_entities import send_brewer_temp_live, signal_event
-from .tool_common import first_pour_temperature, require_machine_control
+from .tool_common import first_pour_temperature, require_machine_control, water_ratio
 from .const import DOMAIN, SIGNAL_TASTE, TASTE_GRIND
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
@@ -501,7 +501,15 @@ class XBloomBrewRatioNumber(_XBloomRecipeOverrideNumber):
     _attr_native_step = spec.RATIO_DENOM.step
     _attr_icon = "mdi:scale-balance"
     _default_value = 16.0
-    _recipe_attr = "water_ratio"
+
+    @callback
+    def _seed_from_recipe(self) -> None:
+        recipe = self.hass.states.get(_RECIPE_SELECT)
+        ratio = water_ratio(recipe.attributes) if recipe is not None else None
+        if ratio is None:
+            return
+        self._current_value = ratio
+        self.async_write_ha_state()
 
 
 class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):

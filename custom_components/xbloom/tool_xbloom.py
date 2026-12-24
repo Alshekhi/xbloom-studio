@@ -36,7 +36,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from xbloom import spec
-from xbloom.recipe_validate import normalize_recipe
 from xbloom.community import KINDS as COMMUNITY_KINDS, SORTS as COMMUNITY_SORTS, SOURCES as COMMUNITY_SOURCES
 
 from .coffee_lab.actions import resolve_bean
@@ -47,7 +46,7 @@ from .const import DOMAIN
 from .prepare import changes_from_recipe, moved_temperature
 from .tool_common import (
     Spec, check_arguments as _check, check_temperature, describe as _describe, fail,
-    first_pour_temperature, refuse,
+    first_pour_temperature, refuse, snapped_ratio,
 )
 
 DEFAULT_HISTORY_DAYS = 7
@@ -123,21 +122,6 @@ _refuse = refuse
 # ── Recipes as facts ─────────────────────────────────────────────────────────
 
 
-def _ratio_denominator(recipe: dict[str, Any]) -> float | None:
-    """The N of 1:N, whichever shape the recipe arrived in.
-
-    `water_ratio` is the denominator in a recipe read from the cloud and the
-    total water in ml in one the builder assembled. Reading it directly once
-    reported a 20 g, 1:12 recipe as 1:240; `normalize_recipe` is xbloom-py's own
-    reconciliation of the two.
-    """
-    ratio = normalize_recipe(recipe).get("ratio")
-    try:
-        return float(str(ratio).split(":", 1)[1])
-    except (IndexError, TypeError, ValueError):
-        return None
-
-
 def _pattern_name(value: Any) -> str | None:
     if isinstance(value, str):
         return value
@@ -180,7 +164,7 @@ def _pour_facts(pour: dict[str, Any]) -> dict[str, Any]:
 
 def recipe_summary(recipe: dict[str, Any]) -> dict[str, Any]:
     dose = recipe.get("dose_g")
-    ratio = _ratio_denominator(recipe)
+    ratio = snapped_ratio(recipe)
     pours = recipe.get("pours") or []
     return {
         "id": recipe.get("id"),
@@ -350,7 +334,7 @@ def _hub_summary(recipe: dict[str, Any]) -> dict[str, Any]:
         "id": recipe.get("id"),
         "official": bool(recipe.get("official")),
         "dose_g": recipe.get("dose_g"),
-        "ratio": _ratio_denominator(recipe),
+        "ratio": snapped_ratio(recipe),
         "pour_count": recipe.get("pour_count"),
         "cup_type": _hub_cup(recipe),
         "likes": recipe.get("likes"),

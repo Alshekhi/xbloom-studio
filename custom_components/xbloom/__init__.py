@@ -68,7 +68,7 @@ from .prepare import (
     PrepareRefused,
 )
 from .tool_common import (
-    check_temperature, first_pour_temperature, refuse, require_machine_control,
+    check_temperature, first_pour_temperature, refuse, require_machine_control, water_ratio,
 )
 from .coffee_lab.history import ChartFeed
 from .coffee_lab.services import async_register_lab_services
@@ -984,7 +984,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 dose_g=(float(_ovr_dose) if _ovr_dose is not None
                         else float(recipe.get("dose_g") or 0)),
                 ratio=(float(_ovr_ratio) if _ovr_ratio is not None
-                       else float(recipe.get("water_ratio") or 16)),
+                       else water_ratio(recipe) or 16.0),
                 grind_size=(int(_ovr_grind) if _ovr_grind is not None else None),
             )
             _LOGGER.info(
@@ -1073,7 +1073,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         return {
             "recipe_name": recipe_name,
             "changes": changes_from_recipe(
-                saved, recipe.get("dose_g"), recipe.get("water_ratio"), recipe.get("grinder_size"),
+                saved, recipe.get("dose_g"), water_ratio(recipe), recipe.get("grinder_size"),
                 recipe.get("grinder_size_enabled") != 2,
                 first_pour_temperature(recipe.get("pours")),
             ),

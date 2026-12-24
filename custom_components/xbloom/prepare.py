@@ -31,7 +31,7 @@ from xbloom import spec
 
 from .coffee_lab.inventory import kind_of_cup
 from .const import SIGNAL_TASTE
-from .tool_common import first_pour_temperature
+from .tool_common import first_pour_temperature, water_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,16 +107,18 @@ def changes_from_recipe(
     `temperature` is the first pour's; the others move with it.
     """
     changes: dict[str, dict[str, Any]] = {}
-    for key, attr, now in (
-        ("dose", "dose_g", dose), ("ratio", "water_ratio", ratio), ("grind_size", "grinder_size", grind_size),
+    saved_ratio = water_ratio(saved)
+    for key, was, now in (
+        ("dose", saved.get("dose_g"), dose), ("ratio", saved_ratio, ratio),
+        ("grind_size", saved.get("grinder_size"), grind_size),
     ):
-        if now is not None and saved.get(attr) is not None and float(saved[attr]) != float(now):
-            changes[key] = {"saved": saved[attr], "now": now}
-    if ("dose" in changes or "ratio" in changes) and saved.get("dose_g") and saved.get("water_ratio"):
+        if now is not None and was is not None and float(was) != float(now):
+            changes[key] = {"saved": was, "now": now}
+    if ("dose" in changes or "ratio" in changes) and saved.get("dose_g") and saved_ratio:
         changes["water"] = {
-            "saved": round(float(saved["dose_g"]) * float(saved["water_ratio"])),
+            "saved": round(float(saved["dose_g"]) * saved_ratio),
             "now": round(float(dose if dose is not None else saved["dose_g"])
-                         * float(ratio if ratio is not None else saved["water_ratio"])),
+                         * float(ratio if ratio is not None else saved_ratio)),
         }
     saved_temperature = first_pour_temperature(saved.get("pours"))
     if None not in (temperature, saved_temperature) and temperature != saved_temperature:

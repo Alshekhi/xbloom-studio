@@ -34,7 +34,7 @@ from xbloom.exceptions import XBloomAPIError
 from .coffee_names import HubNames, name_key
 from .const import COMMUNITY_MACHINE, DOMAIN, ICED_RATIO_MAX
 from .suggestions import OwnSuggestion, async_own_suggestions
-from .tool_common import fail
+from .tool_common import fail, water_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,9 +154,8 @@ FLAVORS_COUNTED = 3
 
 def drink_of(recipe: dict[str, Any]) -> str | None:
     """"iced" or "hot", by how much water the recipe pours for its coffee."""
-    try:
-        ratio = float(recipe.get("water_ratio"))
-    except (TypeError, ValueError):
+    ratio = water_ratio(recipe)
+    if ratio is None:
         return None
     return "iced" if ratio <= ICED_RATIO_MAX else "hot"
 

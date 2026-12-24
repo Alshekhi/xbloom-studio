@@ -424,7 +424,9 @@ async def test_what_was_sent_is_handed_back_with_what_differs_from_the_recipe():
         first = await entry.runtime_data.preparer._prepare({"dose": 15})
         second = await entry.runtime_data.preparer._prepare({"dose": 15})
     assert first == {
-        "recipe_name": "Test Recipe One", "changes": {"dose": {"saved": 20, "now": 15.0}},
+        "recipe_name": "Test Recipe One", "changes": {
+            # The recipe says no ratio, so its own 60 ml is what the dose scales.
+            "dose": {"saved": 20, "now": 15.0}, "water": {"saved": 60, "now": 45}},
     }
     assert second is None
 

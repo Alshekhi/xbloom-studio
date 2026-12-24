@@ -7,7 +7,7 @@ that lacks it — one table, so the two cannot disagree.
 """
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +33,54 @@ def check_temperature(temperature_c: float) -> None:
     """Refuse a temperature the brewer has no setting for."""
     if not spec.brew_temp_is_settable(temperature_c):
         raise refuse("temperature_out_of_range", temperature=f"{temperature_c:g}")
+
+
+def water_ratio(recipe: Mapping[str, Any]) -> float | None:
+    """The N of a recipe's 1:N, as it is saved; None when it has none.
+
+    `water_ratio` is N in a recipe read from the xBloom cloud and the total
+    water in ml in one made here, which also says "1:N" as `ratio`. Read as N,
+    a total had an 18 g recipe brewed at 1:288. It is a total when the pours,
+    or the ratio it says, agree with that, or when no recipe's N is that high.
+    """
+    def number(value: Any) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    value, dose = number(recipe.get("water_ratio")) or None, number(recipe.get("dose_g"))
+    said = number(str(recipe.get("ratio")).split(":", 1)[-1])
+    if not dose or dose < 0:
+        return said if value is None else value
+    pours = recipe.get("pours") or []
+    poured = sum(number(p.get("volume_ml")) or 0.0 for p in pours) / dose
+    if value is None:
+        return said if said is not None else poured or None
+
+    def agrees(ratio: float, other: float | None) -> bool:
+        return bool(other) and abs(ratio - other) <= other * 0.1
+
+    if agrees(value, poured):
+        return value
+    if said is not None and agrees(said, poured):
+        return said   # edited since: the ratio it says is the one it pours
+    beside = poured or said
+    is_total = (
+        value > spec.RATIO_DENOM.max or agrees(value / dose, beside)
+    )
+    if not is_total:
+        return value
+    return said if said is not None else value / dose
+
+
+def snapped_ratio(recipe: Mapping[str, Any]) -> float | None:
+    """`water_ratio` on the grid the machine's own ratio moves on, in halves."""
+    ratio = water_ratio(recipe)
+    if ratio is None:
+        return None
+    step = spec.RATIO_DENOM.step
+    return min(spec.RATIO_DENOM.max, max(spec.RATIO_DENOM.min, round(ratio / step) * step))
 
 
 def first_pour_temperature(pours: Any) -> float | None:

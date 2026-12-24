@@ -28,11 +28,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .coffee_lab.lab import CoffeeLab, brew_version, normalize_ratio
+from .coffee_lab.lab import CoffeeLab, brew_version
 from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.models import VERDICT_OF, Brew
 from .const import DOMAIN, SIGNAL_COFFEE_LAB_UPDATED
-from .tool_common import fail
+from .tool_common import fail, snapped_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -225,7 +225,7 @@ class VersionDesk:
             saved,
             # The recipe's own dose: a version is not how much was made.
             dose_g=float(saved["dose_g"]),
-            ratio=float(version["ratio"] or normalize_ratio(saved)),
+            ratio=float(version["ratio"] or snapped_ratio(saved)),
             grind_size=int(version["grind"] or saved.get("grinder_size") or 0),
         )
         temperature = next(

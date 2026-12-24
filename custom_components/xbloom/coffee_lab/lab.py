@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from xbloom import spec
 
 from ..const import DOMAIN
-from ..tool_common import first_pour_temperature
+from ..tool_common import first_pour_temperature, snapped_ratio
 from .inventory import (
     DEFAULT_FINISHED_BELOW_G, Deduct, Flag, Skip, decide_consumption, kind_of_cup,
 )
@@ -136,7 +136,7 @@ def version_changes(version: dict[str, Any], saved: dict[str, Any] | None) -> li
     """Where this version differs from the saved recipe, setting by setting."""
     if not saved:
         return []
-    ratio = normalize_ratio(saved)
+    ratio = snapped_ratio(saved)
     saved_version = {
         "grind": _rounded(saved.get("grinder_size", saved.get("grind_size")), 1),
         "ratio": _rounded(ratio, 2),
@@ -223,16 +223,6 @@ def issue_change(issue: str, version: dict[str, Any], saved: dict[str, Any] | No
         return None if wanted == current else f"grind {wanted:g}"
     wanted = min(spec.RATIO_DENOM.max, max(spec.RATIO_DENOM.min, current + step))
     return None if wanted == current else f"ratio 1:{wanted:g}"
-
-
-def normalize_ratio(recipe: dict[str, Any]) -> float | None:
-    """The saved recipe's ratio denominator, whichever shape it is in."""
-    from xbloom.recipe_validate import normalize_recipe
-
-    try:
-        return float(str(normalize_recipe(recipe).get("ratio")).split(":", 1)[1])
-    except (IndexError, TypeError, ValueError):
-        return None
 
 
 def _drawn_from(cup_type: Any, bean_id: str | None, xpod_id: str | None, tea_id: str | None) -> str | None:
