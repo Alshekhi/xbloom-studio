@@ -36,7 +36,7 @@ def _browser(detail=DETAIL, recipes=(LISTED,)):
     share.share_id_from_url = MagicMock(return_value="abc==")
     share.get_recipe_by_share_id = AsyncMock(return_value={"id": "77001", "name": "Another Name", "pours": []})
     coordinator = MagicMock()
-    coordinator.async_add_recipe = AsyncMock()
+    coordinator.async_add_recipe = AsyncMock(side_effect=lambda recipe, **_kw: recipe["name"])
     with patch.object(cm, "async_dispatcher_send"):
         browser = cm.CommunityBrowser(MagicMock(), "entry", client, share, coordinator)
     return browser, client, share, coordinator

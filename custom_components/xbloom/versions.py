@@ -235,7 +235,7 @@ class VersionDesk:
         if as_new:
             scaled.pop("id", None)
             scaled["name"] = f"{keep['recipe']} ({keep['label']})"
-            await self._coordinator.async_add_recipe(scaled)
+            scaled["name"] = await self._coordinator.async_add_recipe(scaled)
         else:
             await self._coordinator.async_replace_recipe(scaled)
         await self._lab.async_clear_version_to_keep()

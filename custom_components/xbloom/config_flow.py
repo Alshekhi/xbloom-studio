@@ -18,6 +18,7 @@ import re
 import logging
 from typing import Any
 
+import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import (
@@ -36,6 +37,8 @@ from .coffee_lab import actions as coffee_lab_actions
 from .coffee_lab.entities import bag_labels
 from .coffee_lab.models import KINDS
 from .coffee_lab.models import STATUSES
+from .recipe_edit import edited
+from .tool_common import water_ratio
 from .const import (
     CONF_BLE_ADDRESS,
     CONF_BLE_NAME,
@@ -65,7 +68,6 @@ from xbloom.mode_listener import IDLE_TIMEOUT_SEC
 from xbloom import recipe_build, spec
 from xbloom.recipe_validate import (
     denom_to_ratio_str,
-    guess_ratio,
     snap_ratio,
     validate_recipe,
 )
@@ -858,12 +860,24 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         return await self._finalize_cloud_login(upload_local=False)
 
     async def _finalize_cloud_login(self, *, upload_local: bool) -> FlowResult:
+        from .coordinator import CLOUD_UNUSABLE
+
         assert self._pending_login is not None
         coordinator = self.config_entry.runtime_data.coordinator
-        await coordinator.async_finalize_login(
-            **self._pending_login, upload_local=upload_local
-        )
-        self._pending_login = None
+        try:
+            refused = await coordinator.async_finalize_login(
+                **self._pending_login, upload_local=upload_local
+            )
+        except CLOUD_UNUSABLE as err:
+            _LOGGER.warning("xbloom cloud login not finished: %s", err)
+            return self.async_abort(reason="cloud_upload_interrupted")
+        finally:
+            self._pending_login = None
+        if refused:
+            return self.async_abort(
+                reason="cloud_upload_refused",
+                description_placeholders={"recipes": ", ".join(refused)},
+            )
         return self.async_create_entry(
             title="", data={"_cloud": "upload" if upload_local else "replace"}
         )
@@ -906,14 +920,14 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                     else:
                         share_id = raw
                     recipe = await client.get_recipe_by_share_id(share_id)
-                    await coordinator.async_add_recipe(recipe)
+                    added = await coordinator.async_add_recipe(recipe)
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.warning("xbloom add_recipe: %s", err)
                     errors["share_url_or_id"] = "invalid_share"
                 else:
                     return self.async_create_entry(
                         title="",
-                        data={"_last_added": recipe.get("name")},
+                        data={"_last_added": added},
                     )
 
         return self.async_show_form(
@@ -1001,7 +1015,9 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 old_pours = self._draft.get("pours") or []
                 old_pour_count = len(old_pours)
                 new_pour_count = self._draft["pour_count"]
-                if not old_pours or old_pour_count != new_pour_count:
+                if self._same_water():
+                    pass   # a new name or grind moves no water
+                elif not old_pours or old_pour_count != new_pour_count:
                     # No pours yet or count changed — full recalculate.
                     self._draft["pours"] = self._auto_fill_pours(self._draft)
                 else:
@@ -1069,15 +1085,22 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                     "agitate_after": 1 if user_input.get(f"pour_{i}_vib_after") else 2,
                 })
             candidate = self._build_recipe(self._draft, new_pours)
-            errors = self._map_errors_to_form(validate_recipe(candidate))
+            found = validate_recipe(candidate)
+            stored = self._draft.get("stored")
+            if stored is not None:
+                same_water = self._same_water(new_pours)
+                if same_water and found.get("pours") == "volume_total_mismatch":
+                    # Its pours never added up to a round ratio, and still do not.
+                    del found["pours"]
+                candidate = edited(stored, candidate, same_water=same_water)
+            errors = self._map_errors_to_form(found)
             if not errors:
                 coordinator = self.config_entry.runtime_data.coordinator
                 if self._draft.get("edit_existing"):
-                    candidate["id"] = self._draft["id"]   # preserve original tableId
                     await coordinator.async_replace_recipe(candidate)
                     result_key = "_last_edited"
                 else:
-                    await coordinator.async_add_recipe(candidate)
+                    candidate["name"] = await coordinator.async_add_recipe(candidate)
                     result_key = "_last_created"
                 saved_name = candidate["name"]
                 self._draft = None
@@ -1236,8 +1259,8 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
             # Snap rather than preserve: this value feeds a fixed dropdown, so
             # it must land on a real option. (normalize_recipe deliberately
             # keeps a malformed ratio instead — see recipe_validate.)
-            "ratio": snap_ratio(recipe.get("ratio") or guess_ratio(recipe)),
-            "grind_size": float(recipe.get("grind_size", recipe.get("grinder_size", 40))),
+            "ratio": snap_ratio(f"1:{water_ratio(recipe) or 16}"),
+            "grind_size": float(recipe.get("grinder_size", recipe.get("grind_size", 40))),
             "grinder_speed_rpm": int(recipe.get("grinder_speed_rpm", recipe.get("rpm", 90))),
             "pour_count": int(recipe.get("pour_count", len(recipe.get("pours") or []))),
             "cup_type_label": cup_label,
@@ -1260,7 +1283,20 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 for i, p in enumerate(recipe.get("pours") or [])
             ],
             "edit_existing": True,                   # marker; create_recipe_pours uses this
+            "stored": recipe,                        # what the edit is laid over
         }
+
+    def _same_water(self, pours: list[dict] | None = None) -> bool:
+        """Whether an edit leaves the saved recipe's water as it was: dose, ratio and pours."""
+        stored = self._draft.get("stored")
+        if stored is None:
+            return False
+        before = self._draft_from_recipe(stored)
+        now = self._draft["pours"] if pours is None else pours
+        return (
+            all(self._draft[k] == before[k] for k in ("dose_g", "ratio", "pour_count"))
+            and [p["volume_ml"] for p in now] == [p["volume_ml"] for p in before["pours"]]
+        )
 
     # ------------------------------------------------------------------ #
     # Delete flow                                                        #

@@ -8,7 +8,7 @@ don't transform on the way in or out.
 API:
     store = XBloomRecipeStore(hass, entry_id)
     await store.async_load()                 # -> list[dict]
-    await store.async_add(recipe)            # name-keyed insert/replace
+    await store.async_add(recipe)            # insert, under a free name and id
     await store.async_remove(name)           # name-keyed delete
     await store.async_replace(recipe)        # id-keyed upsert (edit flow)
     await store.async_delete(table_id)       # id-keyed delete
@@ -18,15 +18,38 @@ API:
 from __future__ import annotations
 
 import logging
+import uuid
+from collections.abc import Collection
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .recipe_edit import repaired
+
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 _STORE_KEY_FMT = "xbloom.recipes.{entry_id}"
+
+
+def _new_id() -> str:
+    return f"local-{uuid.uuid4()}"
+
+
+def _with_ids(recipes: list[dict]) -> list[dict]:
+    """The recipes, each with a text id no other has: earlier versions saved some without."""
+    seen: set[str] = set()
+    out = []
+    for recipe in recipes:
+        recipe_id = str(recipe.get("id") or "")
+        if not recipe_id or recipe_id in seen:
+            recipe_id = _new_id()
+        if recipe.get("id") != recipe_id:
+            recipe = {**recipe, "id": recipe_id}
+        seen.add(recipe_id)
+        out.append(recipe)
+    return out
 
 
 class XBloomRecipeStore:
@@ -48,7 +71,10 @@ class XBloomRecipeStore:
         if data is None:
             self._cache = []
         else:
-            self._cache = list(data.get("recipes", []))
+            loaded = list(data.get("recipes", []))
+            self._cache = _with_ids([repaired(r) for r in loaded])
+            if self._cache != loaded:
+                await self._store.async_save({"recipes": self._cache})
         _LOGGER.debug("xbloom store loaded %d recipes for entry %s",
                       len(self._cache), self._entry_id)
         return self._cache
@@ -59,29 +85,45 @@ class XBloomRecipeStore:
         self._cache = list(recipes)
         await self._store.async_save({"recipes": self._cache})
 
-    async def async_add(self, recipe: dict) -> None:
-        """Add a recipe. Replaces an existing one with the same name (case-
-        sensitive). Saves to disk. Raises ValueError if the recipe is missing
-        a non-empty `name`."""
+    async def async_add(
+        self, recipe: dict, *, replace: bool = False, taken_ids: Collection[str] = (),
+    ) -> dict:
+        """Add a recipe, and return it as saved. Raises ValueError without a name.
+
+        One of the same name is never replaced unless `replace` asks for it:
+        the new one gets a number instead. A recipe with no id, or one already
+        in use here or in `taken_ids`, gets one of its own: everything that
+        picks, edits, archives or deletes a recipe goes by it. `taken_ids` are
+        the archived ones: one of those still held here is out of sight, so it
+        is neither replaced nor counted as having the name.
+        """
         name = (recipe.get("name") or "").strip()
         if not name:
             raise ValueError("Recipe is missing a non-empty 'name' field")
 
-        recipes = await self.async_load()
-        # Replace if name already present, else append. Preserve insertion order
-        # so the select dropdown is predictable.
+        recipes = list(await self.async_load())
+        seen = {i: r for i, r in enumerate(recipes) if str(r["id"]) not in taken_ids}
         existing_idx = next(
-            (i for i, r in enumerate(recipes) if r.get("name") == name), None
+            (i for i, r in seen.items() if str(r.get("name") or "").strip() == name), None
         )
-        if existing_idx is not None:
-            recipes[existing_idx] = recipe
+        if existing_idx is not None and replace:
+            saved = {**recipe, "name": name, "id": recipes[existing_idx]["id"]}
+            recipes[existing_idx] = saved
             _LOGGER.info("xbloom store: replaced existing recipe %r", name)
         else:
-            recipes.append(recipe)
-            _LOGGER.info("xbloom store: added recipe %r (now %d total)",
-                         name, len(recipes))
+            names = {str(r.get("name") or "").casefold() for r in seen.values()}
+            free, number = name, 2
+            while free.casefold() in names:
+                free, number = f"{name} {number}", number + 1
+            ids = {str(r["id"]) for r in recipes} | set(taken_ids)
+            recipe_id = str(recipe.get("id") or "")
+            saved = {**recipe, "name": free,
+                     "id": recipe_id if recipe_id and recipe_id not in ids else _new_id()}
+            recipes.append(saved)
+            _LOGGER.info("xbloom store: added recipe %r (now %d total)", free, len(recipes))
         self._cache = recipes
         await self._store.async_save({"recipes": recipes})
+        return saved
 
     async def async_remove(self, name: str) -> bool:
         """Remove the recipe with this name. Returns True if it existed."""
@@ -163,8 +205,11 @@ class XBloomRecipeArchive:
 
     async def async_load(self) -> list[dict]:
         if self._cache is None:
-            data = await self._store.async_load()
-            self._cache = list((data or {}).get("recipes", []))
+            loaded = list((await self._store.async_load() or {}).get("recipes", []))
+            recipes = _with_ids([repaired(e["recipe"]) for e in loaded])
+            self._cache = [{**e, "recipe": r} for e, r in zip(loaded, recipes)]
+            if self._cache != loaded:
+                await self._store.async_save({"recipes": self._cache})
         return self._cache
 
     @property

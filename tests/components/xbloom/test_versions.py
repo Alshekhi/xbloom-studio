@@ -74,7 +74,7 @@ def test_a_change_asked_with_an_earlier_bag_of_the_coffee_is_offered_for_the_nex
 def _desk(lab, library):
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
-    coordinator = SimpleNamespace(data=library, async_add_recipe=AsyncMock(), async_replace_recipe=AsyncMock())
+    coordinator = SimpleNamespace(data=library, async_add_recipe=AsyncMock(side_effect=lambda recipe, **_kw: recipe["name"]), async_replace_recipe=AsyncMock())
     registry = MagicMock()
     registry.async_get_entity_id = lambda platform, domain, uid: f"{platform}.{uid}"
     return VersionDesk(hass, "e", lab, coordinator), hass, coordinator, registry

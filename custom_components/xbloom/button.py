@@ -638,7 +638,6 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
             return
         data = {
             "new_name": new_name,
-            "recipe_name": sel.state,
             "dose": dose,
             "ratio": ratio,
             "grind_size": int(grind),

@@ -456,6 +456,10 @@ add_recipe:
       required: true
       selector:
         text:
+    replace:
+      default: true
+      selector:
+        boolean:
 
 update_recipe:
   fields:

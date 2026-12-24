@@ -31,7 +31,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.core import Context, Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -485,10 +485,12 @@ async def build_recipe(machine: Machine, args: dict[str, Any], save: bool) -> di
         recipe = {**recipe, **bypass}
         if save:
             added = await machine.ask(
-                "add_recipe", {"recipe_json": json.dumps(recipe, ensure_ascii=False)}
+                "add_recipe",
+                {"recipe_json": json.dumps(recipe, ensure_ascii=False), "replace": False},
             )
             if refused := _validation(added):
                 return refused
+            recipe["name"] = added.get("name") or recipe.get("name")
     return {
         "saved": save,
         "adjustments": response.get("adjustments") or {},
@@ -533,10 +535,19 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
 
 
 async def delete_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
-    response = await machine.ask("delete_recipe", {"name": args["name"]})
-    if not response.get("ok", True):
-        raise await _no_such_recipe(machine, args["name"])
-    return {"deleted": args["name"]}
+    """Take a recipe out of the library and the account, keeping a copy here.
+
+    An assistant can mishear a name: deleted outright, the account's only copy
+    was gone for good.
+    """
+    data = {"name": args["name"], "remove_from_cloud": True}
+    try:
+        await machine.ask("archive_recipe", data)
+    except ServiceValidationError as err:
+        if err.translation_key != "cloud_sign_in_required":
+            raise
+        await machine.ask("archive_recipe", {**data, "remove_from_cloud": False})
+    return {"deleted": args["name"], "copy_kept_in": "list_archived_recipes"}
 
 
 async def archive_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
@@ -567,7 +578,7 @@ async def save_scaled_recipe(machine: Machine, args: dict[str, Any]) -> dict[str
     response = await machine.ask("save_scaled_recipe", data)
     if refused := _validation(response):
         return refused
-    return {"saved": True, **data}
+    return {"saved": True, **data, "new_name": response.get("name") or data["new_name"]}
 
 
 def _recipe_source(args: dict[str, Any]) -> dict[str, Any]:
@@ -1090,7 +1101,12 @@ ACTIONS: dict[str, Spec] = {
         "save_scaled_recipe",
         ("name",),
     ),
-    "delete_recipe": Spec(delete_recipe, "remove a recipe", ("name",)),
+    "delete_recipe": Spec(
+        delete_recipe,
+        "remove a recipe from the library, and from the xBloom account when signed in. "
+        "Only when the person asks. A copy stays archived, for restore_recipe",
+        ("name",),
+    ),
     "archive_recipe": Spec(
         archive_recipe,
         "take a recipe out of the library and keep it to restore later. It stays "

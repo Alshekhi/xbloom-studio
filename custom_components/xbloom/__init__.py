@@ -55,6 +55,7 @@ from .coffee_lab.lab import STORE_UNREACHABLE, CoffeeLab
 from .coffee_lab.listener import async_count_completed_brews
 from .coffee_lab.notion import Databases, NotionClient, NotionStore
 from .coffee_lab.store import UnknownBean
+from .recipe_edit import edited
 from .prepare import (
     changes_from_recipe,
     reset_taste,
@@ -1999,6 +2000,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         task, client, home = brew_session["task"], brew_session["client"], brew_session["home"]
         told = False
+
+        def _forget(_task=None) -> None:
+            brew_session["cancelled_by"] = None
+
         # Read by the brew, which can end on its own in answer to the stop.
         brew_session["cancelled_by"] = "home_assistant"
         try:
@@ -2007,17 +2012,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(home.wait(), STOP_LATE_S)
         except CommandRefused as err:
-            _LOGGER.error("xbloom.stop_brew: %s", err)
-            raise _refused(err) from err   # it brews on, and is still followed
+            if not home.is_set() and not task.done():
+                _LOGGER.error("xbloom.stop_brew: %s", err)
+                raise _refused(err) from err   # it brews on, and is still followed
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("xbloom.stop_brew: the brew's link did not carry the stop: %s", err)
         finally:
             told = told or home.is_set() or task.done()
-            if not told:
-                brew_session["cancelled_by"] = None
+            if told and not task.done():
+                task.add_done_callback(_forget)   # once the brew has read it
+            else:
+                _forget()
         if told:
             await _cancel_active_brew("stop_brew requested", by="home_assistant", only=task)
-            brew_session["cancelled_by"] = None
         return told
 
     async def handle_stop_brew(call) -> None:
@@ -2875,10 +2882,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if save:
             coordinator = entry.runtime_data.coordinator
             try:
-                if call.data.get("id"):
-                    await coordinator.async_replace_recipe(result.recipe)
+                if recipe_id := call.data.get("id"):
+                    stored = next(
+                        (r for r in coordinator.data or [] if str(r.get("id")) == str(recipe_id)), None)
+                    saved = result.recipe
+                    if stored is not None:
+                        # This service has no word for bypass water: it stays as saved.
+                        saved = edited(stored, {
+                            k: v for k, v in saved.items() if not k.startswith("bypass_")})
+                    await coordinator.async_replace_recipe(saved)
+                    payload["recipe"] = saved
                 else:
-                    await coordinator.async_add_recipe(result.recipe)
+                    result.recipe["name"] = await coordinator.async_add_recipe(result.recipe)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.error("xbloom.build_recipe: save failed: %s", err)
                 return {**payload, "ok": False, "error": str(err)}
@@ -2897,11 +2912,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if errors:
             _LOGGER.warning("xbloom.add_recipe: rejected — %s", errors)
             return {"ok": False, "error": _describe_errors(errors), "errors": errors}
-        name = recipe["name"].strip()
         coordinator = entry.runtime_data.coordinator
-        await coordinator.async_add_recipe(recipe)
+        name = await coordinator.async_add_recipe(recipe, replace=call.data["replace"])
         _LOGGER.info("xbloom.add_recipe: added '%s'", name)
         return {"ok": True, "name": name}
+
+    def _water_of(recipe: dict) -> tuple:
+        return (recipe.get("dose_g"), recipe.get("ratio"), recipe.get("water_ratio"),
+                [p.get("volume_ml") for p in recipe.get("pours") or []])
 
     async def handle_update_recipe(call) -> dict:
         try:
@@ -2910,10 +2928,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             return {"ok": False, "error": f"Invalid recipe_json: {err}"}
         recipe = normalize_recipe(recipe)
         errors = validate_recipe(recipe)
+        coordinator = entry.runtime_data.coordinator
+        stored = next((r for r in coordinator.data or []
+                       if str(r.get("id")) == str(recipe.get("id"))), None)
+        # An app recipe can hold water off this validator's half steps (1:16.2);
+        # an edit that leaves its water alone is not refused for it.
+        if errors.get("pours") == "volume_total_mismatch" and stored is not None and (
+                _water_of(normalize_recipe(stored)) == _water_of(recipe)):
+            del errors["pours"]
         if errors:
             _LOGGER.warning("xbloom.update_recipe: rejected — %s", errors)
             return {"ok": False, "error": _describe_errors(errors), "errors": errors}
-        coordinator = entry.runtime_data.coordinator
         await coordinator.async_replace_recipe(recipe)
         _LOGGER.info("xbloom.update_recipe: updated '%s'", recipe.get("name"))
         return {"ok": True, "name": recipe["name"].strip()}
@@ -2946,7 +2971,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         scaled.pop("id", None)          # a NEW recipe, not an overwrite
         coordinator = entry.runtime_data.coordinator
         try:
-            await coordinator.async_add_recipe(scaled)
+            new_name = await coordinator.async_add_recipe(scaled)
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("xbloom.save_scaled_recipe: %s", err)
             return {"ok": False, "error": str(err)}
@@ -3106,7 +3131,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     )
     hass.services.async_register(
         DOMAIN, "add_recipe", handle_add_recipe,
-        schema=vol.Schema({vol.Required("recipe_json"): str}),
+        schema=vol.Schema({
+            vol.Required("recipe_json"): str,
+            vol.Optional("replace", default=True): bool,
+        }),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(

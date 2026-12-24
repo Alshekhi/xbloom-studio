@@ -15,7 +15,7 @@ from .test_held_session import _Session, _handlers_with
 
 
 class _Link(_FakeBle):
-    """Links in the order they are opened; `fails[i]` says how link i fails: an error (True), "silent", "refused" or "hangs"."""
+    """Links in the order they are opened; `fails[i]` says how link i fails: an error (True), "silent", "refused", "hangs", or "home": refused once it is already home."""
 
     fails: list = []
     sent: list[tuple[int, str]] = []
@@ -27,6 +27,10 @@ class _Link(_FakeBle):
     async def send_command(self, name, frame, **_kw):
         how = self.fails[self.number] if self.number < len(self.fails) else False
         if how == "refused":
+            raise ble.CommandRefused(name, "machine_busy")
+        if how == "home":
+            for activity in (34, 1):
+                await self.on_event({"cmd": 8023, "activity": activity})
             raise ble.CommandRefused(name, "machine_busy")
         if how == "hangs":
             await asyncio.Event().wait()
@@ -216,6 +220,11 @@ async def test_an_interrupted_stop_leaves_one_ending_or_the_brew_followed(fails,
             await _FakeBle.instances[0].on_event({"cmd": 8023, "activity": 1})
             await asyncio.wait_for(entry.tasks[0], 3)
             assert [d["by"] for _, d in _events(hass)] == ["machine"]
+
+
+async def test_a_stop_refused_by_a_machine_already_home_is_a_stop():
+    events, error = await _stop_a_brew(["home"])
+    assert ([d["by"] for _, d in events], error) == (["home_assistant"], None)
 
 
 async def test_a_cancel_calls_off_a_start_still_waiting():
