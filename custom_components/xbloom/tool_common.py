@@ -35,6 +35,14 @@ def check_temperature(temperature_c: float) -> None:
         raise refuse("temperature_out_of_range", temperature=f"{temperature_c:g}")
 
 
+def first_pour_temperature(pours: Any) -> float | None:
+    """The temperature a recipe's first pour is saved with, in °C as sent."""
+    try:
+        return float(pours[0]["temperature_c"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def fail(key: str, **placeholders: Any) -> HomeAssistantError:
     """A call that was right but could not be carried out — the machine
     refused, or cannot be reached. Translated like a refusal."""

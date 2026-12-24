@@ -187,3 +187,17 @@ def test_a_changed_temperature_is_said_when_the_recipe_reaches_the_machine(now, 
     trigger["event"]["event_type"] = "xbloom_recipe_prepared"
     said = render("live_control_announce.yaml", trigger, inputs={"language": lang})
     assert said["message"].strip() == expected
+
+
+@pytest.mark.parametrize("value, saved, lang, expected", [
+    (90.0, 93.0, "en", "Test Hot with Kenya, temperature 90 instead of 93"),
+    (90.0, 93.0, "ar", "Test Hot مع Kenya، بحرارة 90 بدل 93"),
+    (98.0, 93.0, "en", "Test Hot with Kenya, temperature BP instead of 93"),
+    (20.0, 98.0, "ar", "Test Hot مع Kenya، بحرارة الغرفة بدل الغليان"),
+])
+def test_the_rating_question_says_a_changed_temperature(value, saved, lang, expected):
+    brews = [{"brew_id": "b1", "recipe": "Test Hot", "bag": "Kenya", "focus": None,
+              "changes": [{"setting": "temperature", "value": value, "saved": saved}]}]
+    [coffee] = render("rating_ask.yaml", bus_event("due", brews=brews),
+                      inputs={"language": lang})["coffees"]
+    assert expected in coffee.values()

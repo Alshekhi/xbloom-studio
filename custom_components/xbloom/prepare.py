@@ -31,6 +31,7 @@ from xbloom import spec
 
 from .coffee_lab.inventory import kind_of_cup
 from .const import SIGNAL_TASTE
+from .tool_common import first_pour_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,14 +74,6 @@ def reset_taste(hass: HomeAssistant, entry) -> None:
 def signal_prepared(entry_id: str) -> str:
     """Recipe Ready changed: payload (ready, reason, preparing)."""
     return f"xbloom_prepared_{entry_id}"
-
-
-def first_pour_temperature(pours: Any) -> float | None:
-    """The temperature a recipe's first pour is saved with, in °C as sent."""
-    try:
-        return float(pours[0]["temperature_c"])
-    except (IndexError, KeyError, TypeError, ValueError):
-        return None
 
 
 def temperature_slider_value(temperature_c: float) -> int:
@@ -250,7 +243,11 @@ class BrewPreparer:
         # Entities appearing at startup are not someone choosing a recipe.
         if old is None or new is None or old.state == "unavailable" or self._quiet:
             return
-        if old.state == new.state and event.data["entity_id"] != RECIPE:
+        # A temperature asked for where the slider already stands moves only
+        # its pours (moved_temperature).
+        same = old.state == new.state and (
+            old.attributes.get("pour_temperatures_c") == new.attributes.get("pour_temperatures_c"))
+        if same and event.data["entity_id"] != RECIPE:
             return
         if event.data["entity_id"] == RECIPE and new.state not in UNUSABLE:
             self._cancel_idle_release()

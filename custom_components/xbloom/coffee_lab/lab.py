@@ -23,10 +23,11 @@ from homeassistant.util import dt as dt_util
 from xbloom import spec
 
 from ..const import DOMAIN
+from ..tool_common import first_pour_temperature
 from .inventory import (
     DEFAULT_FINISHED_BELOW_G, Deduct, Flag, Skip, decide_consumption, kind_of_cup,
 )
-from .models import SELECTABLE, VERDICTS, Bean, Brew, Review
+from .models import SELECTABLE, VERDICTS, Bean, Brew, Review, brewed_temperature
 from .pending import PendingBrews
 from .habits import habits
 from .opening import Opening
@@ -81,17 +82,40 @@ def _rounded(value: Any, digits: int) -> float | None:
 
 
 def brew_version(settings: dict[str, Any]) -> dict[str, float | None]:
-    """What tells two brews of one recipe apart in the cup: grind and ratio.
+    """What tells two brews of one recipe apart in the cup: grind, ratio and temperature.
+
+    The temperature is the first pour's; older records may have none.
 
     Not the dose: at one ratio the water follows the coffee, so a dose
     changes how much is made rather than how it tastes. Each brew still
     records its own. The record keeps the grind as text ("50" or "50.0"),
     so both are compared as rounded numbers.
     """
-    return {
+    version = {
         "grind": _rounded(settings.get("grind"), 1),
         "ratio": _rounded(settings.get("ratio"), 2),
     }
+    if (temperature := brewed_temperature(settings)) is not None:
+        version["temperature"] = temperature
+    return version
+
+
+def same_version(
+    one: dict[str, Any], other: dict[str, Any], own_temperature: float | None,
+) -> bool:
+    """Whether two brews of a recipe are one version of it.
+
+    A record without a temperature is from before a brew could be given
+    another, so it was brewed at the recipe's own: `own_temperature`, None
+    when the recipe is not in the library to say, and then taken as a match.
+    """
+    if any(one.get(key) != other.get(key) for key in ("grind", "ratio")):
+        return False
+    first, second = one.get("temperature"), other.get("temperature")
+    if first is None or second is None:
+        known = second if first is None else first
+        return known is None or own_temperature is None or known == own_temperature
+    return first == second
 
 
 def _without_dose(item: dict[str, Any]) -> dict[str, Any]:
@@ -116,11 +140,15 @@ def version_changes(version: dict[str, Any], saved: dict[str, Any] | None) -> li
     saved_version = {
         "grind": _rounded(saved.get("grinder_size", saved.get("grind_size")), 1),
         "ratio": _rounded(ratio, 2),
+        "temperature": _rounded(first_pour_temperature(saved.get("pours")), 1),
     }
     return [
         {"setting": key, "value": value, "saved": saved_version[key]}
         for key, value in version.items()
         if value is not None and saved_version[key] is not None and value != saved_version[key]
+        # A recipe can hold a temperature the brewer has no setting for; it is
+        # brewed, but cannot be asked for, so it is no change to keep.
+        and (key != "temperature" or spec.brew_temp_is_settable(value))
     ]
 
 
@@ -148,13 +176,16 @@ def focus_text(question: dict[str, Any]) -> str | None:
 
 
 def change_label(changes: list[dict[str, Any]]) -> str:
-    """What a version changed, in a few words: "grind 52, ratio 1:15"."""
+    """What a version changed, in a few words: "grind 52, ratio 1:15, 90 °C"."""
     def number(value: Any) -> str:
         return f"{float(value):g}"
 
     words = {
         "grind": lambda v: f"grind {number(v)}",
         "ratio": lambda v: f"ratio 1:{number(v)}",
+        # The machine's RT and BP settings are not degrees.
+        "temperature": lambda v: {spec.ROOM_TEMP_C: "RT", spec.BOILING_POINT_C: "BP"}.get(
+            float(v), f"{number(v)} °C"),
     }
     return ", ".join(words[c["setting"]](c["value"]) for c in changes if c["setting"] in words)
 
@@ -271,7 +302,7 @@ class CoffeeLab:
         # Entities subscribe to this; anything that changes what they show calls it.
         self.on_change = on_change
         # The saved recipe of a name, from the integration's library: what the
-        # question compares a brew's grind and ratio against.
+        # question compares a brew's version against.
         self.recipe_lookup: Callable[[str], dict[str, Any] | None] = lambda name: None
         # The community hub's names for a bag's country and process
         # (coffee_names.HubNames); None leaves them as typed.
@@ -508,12 +539,14 @@ class CoffeeLab:
         try:
             recipe = args["recipe"]
             version = brew_version(args.get("settings") or {})
+            saved = self.recipe_lookup(recipe)
+            own = _rounded(first_pour_temperature((saved or {}).get("pours")), 1)
             since = dt_util.utcnow() - QUESTION_LOOKBACK
             for brew in await self.store.async_list_brews(since=since):
                 if (
                     brew.rating is not None and brew.bean_id == done.bean_id
                     and (brew.recipe or "").casefold() == recipe.casefold()
-                    and brew_version(brew.settings) == version
+                    and same_version(brew_version(brew.settings), version, own)
                 ):
                     return
             now = dt_util.utcnow()
@@ -528,7 +561,7 @@ class CoffeeLab:
             questions = self._open_questions()
             same = next((
                 q for q in questions
-                if q["bean_id"] == done.bean_id and q["version"] == version
+                if q["bean_id"] == done.bean_id and same_version(q["version"], version, own)
                 and q["recipe"].casefold() == recipe.casefold()
             ), None)
             if same is not None:
@@ -546,7 +579,7 @@ class CoffeeLab:
                     "brew_id": done.brew_id, "brew_ids": [done.brew_id], "run_id": run_id,
                     "recipe": recipe, "bean_id": done.bean_id, "bag": bean.name,
                     "version": version,
-                    "changes": version_changes(version, self.recipe_lookup(recipe)),
+                    "changes": version_changes(version, saved),
                     "focus": args.get("focus"),
                     **timing,
                 }

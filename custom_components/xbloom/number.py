@@ -30,11 +30,11 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .ble_entities import send_brewer_temp_live, signal_event
-from .tool_common import require_machine_control
+from .tool_common import first_pour_temperature, require_machine_control
 from .const import DOMAIN, SIGNAL_TASTE, TASTE_GRIND
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
-from .prepare import first_pour_temperature, temperature_slider_value
+from .prepare import temperature_slider_value
 from xbloom import spec
 from xbloom.brew_scale import with_first_pour_temperature
 from xbloom.ble import packet_grinder_set

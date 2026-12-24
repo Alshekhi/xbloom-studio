@@ -19,7 +19,7 @@ def test_a_select_waiting_for_a_pick_is_not_hidden_for_having_none():
             assert not any(_hides_on_unknown(c, entity) for c in shown_by), (lang, entity)
 
 
-def test_a_rated_version_is_told_by_grind_and_ratio_only():
+def test_a_rated_version_is_not_told_by_its_dose():
     build = _build()
     words = build.version_words(build.TEXT["en"], "v")
     assert "v.grind" in words and "v.ratio" in words and "dose" not in words
@@ -75,3 +75,36 @@ def test_the_buy_again_question_names_the_coffee_it_asks_about():
     # A bag's name has no gender of its own: the noun is said, not guessed.
     build = _build()
     assert build.TEXT["ar"]["h_buy_again"] == "هل تشتري هذا البن مجددًا؟"
+
+
+# ── A changed temperature ────────────────────────────────────────────────────
+
+def _said(template: str, states=None, attributes=None, **names) -> str:
+    import re
+
+    import jinja2
+
+    env = jinja2.Environment()
+    env.filters["regex_replace"] = lambda value, find="", replace="": re.sub(find, replace, str(value))
+    env.globals.update(states=(states or {}).get, state_attr=lambda e, a: (attributes or {}).get((e, a)), **names)
+    return env.from_string(template).render().strip()
+
+
+def test_a_changed_temperature_is_shown_as_one_and_never_as_grams():
+    build = _build()
+    q, k = "sensor.xbloom_studio_brew_to_rate", "sensor.xbloom_studio_version_to_keep"
+    change = [{"setting": "temperature", "value": 90.0, "saved": 98.0}]
+    states = {q: "Test Hot", k: "Test Hot"}
+    attributes = {(q, "changes"): change, (k, "changes"): change, (q, "bag"): "Kenya"}
+    en, ar = build.TEXT["en"], build.TEXT["ar"]
+    assert _said(build.rating_card(en), states, attributes) == (
+        "**Test Hot** with Kenya, at temperature 90 instead of BP.")
+    assert _said(build.rating_card(ar), states, attributes) == "**Test Hot** مع Kenya، بحرارة 90 بدل الغليان."
+    assert _said(build.keep_card(en), states, attributes) == "**Test Hot** temperature 90 is worth brewing again."
+
+
+def test_a_version_shows_its_temperature_only_when_it_has_one():
+    build = _build()
+    words = build.version_words(build.TEXT["en"], "v")
+    assert _said(words, v={"grind": 50.0, "ratio": 16.0}) == "grind 50 · 1:16"
+    assert _said(words, v={"grind": 50.0, "ratio": 16.0, "temperature": 90.0}) == "grind 50 · 1:16 · temperature 90"

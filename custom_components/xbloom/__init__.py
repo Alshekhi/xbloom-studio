@@ -56,7 +56,6 @@ from .coffee_lab.notion import Databases, NotionClient, NotionStore
 from .coffee_lab.store import UnknownBean
 from .prepare import (
     changes_from_recipe,
-    first_pour_temperature,
     reset_taste,
     temperature_slider_value,
     DOSE as PREP_DOSE,
@@ -68,7 +67,9 @@ from .prepare import (
     BrewPreparer,
     PrepareRefused,
 )
-from .tool_common import check_temperature, refuse, require_machine_control
+from .tool_common import (
+    check_temperature, first_pour_temperature, refuse, require_machine_control,
+)
 from .coffee_lab.history import ChartFeed
 from .coffee_lab.services import async_register_lab_services
 from .coordinator import XBloomCoordinator
@@ -469,6 +470,9 @@ def _brew_settings(recipe: dict) -> dict:
         "ratio": round(water / float(dose), 2) if water and dose else None,
         "temperature_c": _shared("temperature_c"),
         "flow_rate": _shared("flow_rate"),
+        # Known whether or not the pours share a temperature, so a brew moved
+        # to another can be told from one at the recipe's own.
+        "first_pour_c": first_pour_temperature(pours),
     }
 
 

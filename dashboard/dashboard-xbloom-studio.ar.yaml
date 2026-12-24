@@ -276,10 +276,14 @@ views:
         (c.value | float) | round(1) | string | replace(''.0'', '''') }} بدل {{ (c.saved | float) | round(1)
         | string | replace(''.0'', '''') }}{% elif c.setting == ''ratio'' %}بنسبة 1:{{ (c.value | float)
         | round(1) | string | replace(''.0'', '''') }} بدل 1:{{ (c.saved | float) | round(1) | string
-        | replace(''.0'', '''') }}{% else %}بجرعة {{ (c.value | float) | round(1) | string | replace(''.0'',
-        '''') }} غ بدل {{ (c.saved | float) | round(1) | string | replace(''.0'', '''') }} غ{% endif %}{%
-        if not loop.last %}، {% endif %}{% endfor %}{% endif %}.{% set f = state_attr(''sensor.xbloom_studio_brew_to_rate'',
-        ''focus'') %}{% if f %}
+        | replace(''.0'', '''') }}{% elif c.setting == ''temperature'' %}بحرارة {{ {''20'': ''الغرفة'',
+        ''98'': ''الغليان''}.get(((c.value | float) | round(1) | string | replace(''.0'', '''')), ((c.value
+        | float) | round(1) | string | replace(''.0'', ''''))) }} بدل {{ {''20'': ''الغرفة'', ''98'':
+        ''الغليان''}.get(((c.saved | float) | round(1) | string | replace(''.0'', '''')), ((c.saved |
+        float) | round(1) | string | replace(''.0'', ''''))) }}{% else %}بجرعة {{ (c.value | float) |
+        round(1) | string | replace(''.0'', '''') }} غ بدل {{ (c.saved | float) | round(1) | string |
+        replace(''.0'', '''') }} غ{% endif %}{% if not loop.last %}، {% endif %}{% endfor %}{% endif %}.{%
+        set f = state_attr(''sensor.xbloom_studio_brew_to_rate'', ''focus'') %}{% if f %}
 
 
         {{ e(f) }}{% endif %}'
@@ -428,8 +432,10 @@ views:
         for c in state_attr(''sensor.xbloom_studio_version_to_keep'', ''changes'') or [] %}{% if c.setting
         == ''grind'' %}درجة طحن {{ (c.value | float) | round(1) | string | replace(''.0'', '''') }}{%
         elif c.setting == ''ratio'' %}1:{{ (c.value | float) | round(1) | string | replace(''.0'', '''')
-        }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'', '''') }} غ{% endif %}{%
-        if not loop.last %}، {% endif %}{% endfor %} تستحق التكرار.'
+        }}{% elif c.setting == ''temperature'' %}حرارة {{ {''20'': ''الغرفة'', ''98'': ''الغليان''}.get(((c.value
+        | float) | round(1) | string | replace(''.0'', '''')), ((c.value | float) | round(1) | string
+        | replace(''.0'', ''''))) }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'',
+        '''') }} غ{% endif %}{% if not loop.last %}، {% endif %}{% endfor %} تستحق التكرار.'
     - type: tile
       entity: button.xbloom_studio_make_version_the_recipe
       name: حدّث الوصفة المحفوظة
@@ -839,12 +845,15 @@ views:
 
         النسخ مع هذا الكيس: {% for v in o.versions %}{{ [((''درجة طحن '' ~ ((v.grind | float) | round(1)
         | string | replace(''.0'', '''')) ~ '''') if v.grind is not none else ''''), ((''1:'' ~ ((v.ratio
-        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else '''')]
-        | select | join(''، '') }} — {% if v.verdict == ''again'' %}أعتمدها كما هي{% elif v.verdict ==
-        ''fine'' %}قريبة، تحتاج تعديلًا{% else %}لا تناسب هذا البن{% endif %}{% if not loop.last %}; {%
-        endif %}{% endfor %}.{% endif %}{% elif source == ''community'' %}من المجتمع، شاركها {{ ''xBloom''
-        if state_attr(''select.xbloom_studio_suggested_recipe'', ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'',
-        ''author'')) }}. استخدامها يضيفها إلى وصفاتك.{% endif %}'
+        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else ''''),
+        ((''حرارة '' ~ {''20'': ''الغرفة'', ''98'': ''الغليان''}.get(((v.temperature | float) | round(1)
+        | string | replace(''.0'', '''')), ((v.temperature | float) | round(1) | string | replace(''.0'',
+        ''''))) ~ '''') if v.temperature | default(none) is not none else '''')] | select | join(''، '')
+        }} — {% if v.verdict == ''again'' %}أعتمدها كما هي{% elif v.verdict == ''fine'' %}قريبة، تحتاج
+        تعديلًا{% else %}لا تناسب هذا البن{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.{%
+        endif %}{% elif source == ''community'' %}من المجتمع، شاركها {{ ''xBloom'' if state_attr(''select.xbloom_studio_suggested_recipe'',
+        ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'', ''author'')) }}. استخدامها
+        يضيفها إلى وصفاتك.{% endif %}'
       visibility:
       - condition: state
         entity: sensor.xbloom_studio_recipe_suggestions

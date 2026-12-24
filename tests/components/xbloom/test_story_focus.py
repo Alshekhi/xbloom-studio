@@ -73,3 +73,14 @@ def test_the_events_carry_the_case_the_changes_and_the_sentence():
     data = Focus("next_change", {"grind": (53.0, 50.0)}).as_data("text")
     assert data == {"case": "next_change", "changes": [{"setting": "grind", "before": 53.0, "now": 50.0}],
                     "text": "text"}
+
+
+def test_a_moved_first_pour_is_a_change_when_the_pours_differ():
+    # Such a recipe has no one temperature, so its record has only the first pour's.
+    def settings(first):
+        return {"grind": 50, "ratio": 15, "temperature_c": None, "first_pour_c": first}
+
+    last = Brew(id="b", brewed_at="2026-01-01", recorded_at="2026-01-01", dose_g=17, bean_id=BAG.id,
+                recipe="R", settings=settings(93))
+    assert decide("R", settings(90), BAG, [BAG], [last]) == Focus("changed", {"temperature_c": (93.0, 90.0)})
+    assert decide("R", settings(93), BAG, [BAG], [last]) is None

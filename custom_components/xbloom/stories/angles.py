@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .focus import COMPARED, _number
+from .focus import COMPARED, _setting
 
 # The angle a cup's texts keep to, in the order a pair tells them: the bag's
 # text says what the recipe does for it, the closing line what to check.
@@ -48,7 +48,7 @@ def signature(recipe: str, settings: dict[str, Any], history: list[dict[str, Any
     said = next(
         (b for b in history if (b.get("recipe") or "").casefold() == recipe.casefold()
          and any(b.get(k) for k in _SAID[1:])), None)
-    known = {k: _number(settings.get(k)) for k in COMPARED}
+    known = {k: _setting(settings, k) for k in COMPARED}
     if known["ratio"] is not None:
         # The machine's ratio moves in halves; a brew's is worked out from its
         # rounded pours (14.99 for 15), which must not read as a change.

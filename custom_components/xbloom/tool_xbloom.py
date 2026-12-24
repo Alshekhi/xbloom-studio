@@ -44,9 +44,10 @@ from .coffee_lab.inventory import kind_of_cup
 from .community import HUB_LONG, hub_share_url, hub_text, hub_texts
 from .coffee_lab.lab import CoffeeLab
 from .const import DOMAIN
-from .prepare import changes_from_recipe, first_pour_temperature, moved_temperature
+from .prepare import changes_from_recipe, moved_temperature
 from .tool_common import (
-    Spec, check_arguments as _check, check_temperature, describe as _describe, fail, refuse,
+    Spec, check_arguments as _check, check_temperature, describe as _describe, fail,
+    first_pour_temperature, refuse,
 )
 
 DEFAULT_HISTORY_DAYS = 7

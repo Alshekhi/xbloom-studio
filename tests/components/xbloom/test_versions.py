@@ -191,3 +191,106 @@ async def test_the_desk_offers_a_change_from_a_bag_of_the_same_coffee_and_roaste
             patch.object(versions, "async_dispatcher_send"):
         await desk.async_refresh()
     assert (desk.next_change is not None) == offered
+
+
+# ── A changed temperature ────────────────────────────────────────────────────
+
+COOLING = {**SAVED, "pours": [{"volume_ml": 120, "temperature_c": t} for t in (93, 85)]}
+
+
+def _temps(recipe):
+    return [p["temperature_c"] for p in recipe["pours"]]
+
+
+async def _lab_with(recipe):
+    lab, store, bag = await _lab()
+    lab.recipe_lookup = lambda name: recipe if name == recipe["name"] else None
+    return lab, bag
+
+
+@pytest.mark.parametrize("as_new", [True, False])
+@pytest.mark.parametrize("grind, label", [("50", "90 °C"), ("54", "grind 54, 90 °C")])
+async def test_a_brew_at_another_temperature_is_offered_and_kept_with_it(as_new, grind, label):
+    lab, bag = await _lab_with(COOLING)
+    await _brew(lab, bag, "run-1", grind=grind, first_pour_c=90.0)
+    assert {"setting": "temperature", "value": 90.0, "saved": 93.0} in lab.rating_question["changes"]
+    await lab.async_rate(verdict="again")
+    assert lab.version_to_keep["label"] == label
+    desk, _hass, coordinator, _registry = _desk(lab, [COOLING])
+    await desk.async_keep_version(as_new=as_new)
+    kept = (coordinator.async_add_recipe if as_new else coordinator.async_replace_recipe).await_args.args[0]
+    assert (_temps(kept), kept["grinder_size"]) == ([90, 82], int(grind))
+    assert _temps(COOLING) == [93, 85]
+
+
+async def test_a_verdict_from_before_temperatures_were_kept_still_answers():
+    lab, bag = await _lab_with(COOLING)
+    await _brew(lab, bag, "run-1")   # its pours differ, so the record has none
+    await lab.async_rate(verdict="not_again")
+    await _brew(lab, bag, "run-2", first_pour_c=93.0)
+    assert lab.rating_question is None
+    await _brew(lab, bag, "run-3", first_pour_c=90.0)
+    assert lab.rating_question is not None, "another temperature is another cup"
+
+
+@pytest.mark.parametrize("rated_before", [True, False])
+async def test_a_kept_temperature_is_the_recipe_s_and_its_verdicts_stay_its_own(rated_before):
+    saved = {"now": COOLING}
+    lab, store, bag = await _lab()
+    lab.recipe_lookup = lambda name: saved["now"]
+    if rated_before:
+        await _brew(lab, bag, "run-1", first_pour_c=93.0)
+        await lab.async_rate(verdict="not_again")
+    await _brew(lab, bag, "run-2", first_pour_c=90.0)
+    await lab.async_rate(verdict="again")
+    desk, _hass, coordinator, _registry = _desk(lab, [COOLING])
+    await desk.async_keep_version(as_new=False)
+    saved["now"] = coordinator.async_replace_recipe.await_args.args[0]
+    # Now the recipe's own temperature: rated already, and not asked again.
+    await _brew(lab, bag, "run-3", first_pour_c=90.0)
+    assert lab.rating_question is None
+    found = versions_of(await store.async_list_brews(), "Test Hot", bag.id)
+    assert {v["temperature"]: v["verdict"] for v in found} == (
+        {90.0: "again", 93.0: "not_again"} if rated_before else {90.0: "again"})
+
+
+async def test_keeping_a_grind_leaves_a_temperature_the_brew_did_not_change():
+    odd = {**COOLING, "pours": [{"volume_ml": 120, "temperature_c": 97}]}   # no such setting
+    lab, bag = await _lab_with(odd)
+    await _brew(lab, bag, "run-1", grind="54", first_pour_c=97.0)
+    await lab.async_rate(verdict="again")
+    desk, _hass, coordinator, _registry = _desk(lab, [odd])
+    await desk.async_keep_version(as_new=False)
+    [kept] = coordinator.async_replace_recipe.await_args.args
+    assert (_temps(kept), kept["grinder_size"]) == ([97], 54)
+
+
+@pytest.mark.parametrize("value, label", [(20.0, "RT"), (98.0, "BP")])
+def test_rt_and_bp_are_named_in_a_version_s_label(value, label):
+    from custom_components.xbloom.coffee_lab.lab import change_label
+
+    assert change_label([{"setting": "temperature", "value": value, "saved": 93.0}]) == label
+
+
+def test_a_verdict_from_before_temperatures_were_kept_is_the_same_version_in_the_list():
+    now = brew("2", "50", 3)
+    now.settings["first_pour_c"] = 93.0
+    assert versions_of([now, brew("1", "50", 1)], "Test Hot", "bag", 93.0) == [
+        {"grind": 50.0, "ratio": 16.0, "temperature": 93.0, "verdict": "again", "brews": 2},
+    ]
+
+
+async def test_a_recipe_outside_the_library_is_not_asked_about_again():
+    lab, _store, bag = await _lab()
+    lab.recipe_lookup = lambda name: None
+    await _brew(lab, bag, "run-1", recipe="Shared")
+    await lab.async_rate(verdict="fine")
+    await _brew(lab, bag, "run-2", recipe="Shared", first_pour_c=93.0)
+    assert lab.rating_question is None
+
+
+async def test_a_temperature_the_brewer_has_no_setting_for_is_not_offered_to_keep():
+    lab, bag = await _lab_with(COOLING)
+    await _brew(lab, bag, "run-1", first_pour_c=97.0)   # the recipe was edited since
+    await lab.async_rate(verdict="again")
+    assert lab.version_to_keep is None

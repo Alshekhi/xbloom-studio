@@ -15,6 +15,7 @@ from datetime import date
 from typing import Any
 
 from ..coffee_lab.actions import DESCRIPTIVE, ORIGIN
+from ..coffee_lab.models import brewed_temperature
 from .angles import ANGLES
 from .compose import BrewTexts
 from .plan import Slot
@@ -160,6 +161,8 @@ def build_request(
                 + f"tasting: {json.dumps(last['tasting'], ensure_ascii=False) if last.get('tasting') else 'none'}, "
                 + f"planned change: {last.get('next_change') or 'none'}.")
             before = last.get("settings") or {}
+            # An older record holds only the temperature its pours shared.
+            before = {**before, "first_pour_c": brewed_temperature(before)}
             if not _known_on_both(before, settings):
                 parts.append("What changed since the last brew of this recipe with this bag "
                              "is not known.")

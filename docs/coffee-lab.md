@@ -137,7 +137,7 @@ recipe and the bag a quarter of an hour after the last cup, when the coffee can
 have been tasted, and **Verdict** answers it — **Keep it like this**,
 **Close, needs a tweak** or **Doesn't suit this coffee**. Unanswered, the question goes after a day.
 
-A question is asked once for a recipe with a bag at one grind and ratio —
+A question is asked once for a recipe with a bag at one grind, ratio and temperature —
 the dose is how much is made, so it makes no question of its own —
 and not again once it has a verdict. Cups of the same one brewed close
 together share a question, and its answer is kept on each of them; a
@@ -383,7 +383,7 @@ alone:
 | Database | Fields |
 |---|---|
 | Coffee Beans | Bean (title), Status (select), Remaining g, Bag Size g (numbers), Inventory Tracking, Process (selects), Roaster, Country, Region, Roaster Notes (text), Opened Date, Finished Date (dates) |
-| Brews | Brew (title), Brewed At (date), Dose g, Ratio, Water g, Temperature C, Flow Rate, Total Time sec (numbers), Brewer, Dripper, Outcome, Review Reason (selects), Bean (relation to Coffee Beans), Recipe, Grind, Run ID (text), Needs Review (checkbox) |
+| Brews | Brew (title), Brewed At (date), Dose g, Ratio, Water g, Temperature C, Flow Rate, Total Time sec (numbers), Brewer, Dripper, Outcome, Review Reason (selects), Bean (relation to Coffee Beans), Recipe, Grind, Run ID (text), Needs Review (checkbox). First Pour C (number) is added by the first brew recorded with one |
 
 A field missing or of the wrong type is named when you set it up, and nothing
 is saved until it is fixed. The fields for ratings — Rating, Body, Acidity,

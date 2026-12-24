@@ -553,3 +553,16 @@ def test_the_first_pours_temperature_is_a_change():
     }
     assert prep.changes_from_recipe(saved, None, None, None, None, 93.0) == {}
     assert prep.changes_from_recipe({}, None, None, None, None, 93.0) == {}
+
+
+async def test_a_temperature_asked_for_where_the_slider_stands_prepares_again(rig_factory):
+    # A recipe saved at 97 stands at 95; asking for 95 changes only its pours.
+    rig = rig_factory()
+    for after, times in (([95.0], 1), ([95.0], 1)):
+        rig.preparer._on_change(SimpleNamespace(data={
+            "entity_id": prep.TEMPERATURE,
+            "old_state": _State(state="95", attributes={"pour_temperatures_c": [97.0] if not rig.prepared else after}),
+            "new_state": _State(state="95", attributes={"pour_temperatures_c": after}),
+        }))
+        await rig.settle()
+        assert len(rig.prepared) == times

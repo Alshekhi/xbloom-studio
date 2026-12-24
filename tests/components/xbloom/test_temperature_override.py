@@ -156,3 +156,20 @@ async def test_the_ai_tool_refuses_a_temperature_before_touching_the_bag():
     assert err.value.translation_key == "temperature_out_of_range"
     lab.async_select.assert_not_awaited()
     assert hass.calls == []
+
+
+@pytest.mark.parametrize("asked, recorded", [(90.0, 90.0), (None, 93.0)])
+async def test_the_completion_says_the_first_pour_s_temperature(asked, recorded):
+    from .test_brew_completion_contract import _completed_events
+
+    hass, entry = _make_hass(), _Entry()
+    recipe = dict(_RECIPE, pours=[dict(p) for p in _POURS])
+    with patch("custom_components.xbloom._resolve_ble_device",
+               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
+         patch("xbloom.ble.XBloomBleClient", _FakeBle):
+        handlers = await _setup_and_get_handlers(hass, entry)
+        entry.runtime_data.coordinator.data = [recipe]
+        await handlers["start_brew"](MagicMock(data={} if asked is None else {"temperature": asked}))
+        await entry.tasks[0]
+    [completed] = _completed_events(hass)
+    assert completed["first_pour_c"] == recorded

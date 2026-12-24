@@ -17,6 +17,7 @@ from __future__ import annotations
 from homeassistant.util import dt as dt_util
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -29,6 +30,8 @@ from .models import TASTE_SCALES, REVIEW_REASONS, SELECTABLE, Bean, Brew, Review
 from .stats import moment
 from ..const import DOMAIN
 from .store import StoreRefused, UnknownBrew, CoffeeLabStore, UnknownBean, _check_changes
+
+_LOGGER = logging.getLogger(__name__)
 
 API = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
@@ -67,7 +70,11 @@ OTHER = "Other"
 SETTINGS = {
     "grind": "Grind", "ratio": "Ratio", "temperature_c": "Temperature C",
     "flow_rate": "Flow Rate", "duration_s": "Total Time sec",
+    "first_pour_c": "First Pour C",
 }
+# Added to the database by the first brew that has one. A brew is recorded
+# without it when the column cannot be added or written.
+FIRST_POUR_COLUMN = SETTINGS["first_pour_c"]
 
 # How a brew was, onto the Brews database's columns. None of them is needed
 # to set Coffee Lab up: a column a database lacks is added the first time a
@@ -706,7 +713,24 @@ class NotionStore(CoffeeLabStore):
     async def async_create_brew(self, brew: Brew) -> Brew:
         props = brew_properties(brew)
         await self._ensure_options(self._db.brews, props)
-        page = await self._call("POST", "/pages", {
-            "parent": {"database_id": self._db.brews}, "properties": props,
-        })
+
+        async def _create() -> dict:
+            return await self._call("POST", "/pages", {
+                "parent": {"database_id": self._db.brews}, "properties": props,
+            })
+
+        first_pour = props.get(FIRST_POUR_COLUMN)
+        if first_pour is None:
+            page = await _create()
+        else:
+            try:
+                await self._ensure_columns(self._db.brews, {FIRST_POUR_COLUMN: first_pour})
+                page = await _create()
+            except StoreRefused as err:
+                # Another type, no permission, or a column deleted since: read
+                # the database afresh next time, and keep the brew.
+                self._columns.pop(self._db.brews, None)
+                del props[FIRST_POUR_COLUMN]
+                page = await _create()
+                _LOGGER.warning("Coffee Lab: brew recorded without %s: %s", FIRST_POUR_COLUMN, err)
         return replace(brew, id=str(page.get("id", "")), recorded_at=str(page.get("created_time") or brew.recorded_at))
