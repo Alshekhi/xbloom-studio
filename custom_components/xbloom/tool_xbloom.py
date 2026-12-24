@@ -118,6 +118,9 @@ class Machine:
 
 _refuse = refuse
 
+# The most of a name that goes out: any name may be a stranger's text.
+NAME_LIMIT = 80
+
 
 # ── Recipes as facts ─────────────────────────────────────────────────────────
 
@@ -168,7 +171,7 @@ def recipe_summary(recipe: dict[str, Any]) -> dict[str, Any]:
     pours = recipe.get("pours") or []
     return {
         "id": recipe.get("id"),
-        "name": recipe.get("name"),
+        "name": _shown(recipe.get("name")),
         "dose_g": dose,
         "ratio": ratio,
         "water_ml": round(float(dose) * ratio) if dose and ratio else None,
@@ -205,17 +208,31 @@ async def _no_such_recipe(machine: Machine, wanted: str | None) -> HomeAssistant
     """The refusal for a recipe that is not there, naming what is."""
     if not wanted:
         return _refuse("no_recipe_selected")
-    names = [str(r.get("name", "")) for r in await _recipes(machine)]
+    names = [_shown(r.get("name")) or "" for r in await _recipes(machine)]
     if not names:
         return _refuse("no_recipes")
     return _refuse("recipe_not_found", name=wanted, available=", ".join(names))
 
 
+def _shown(name: Any) -> str | None:
+    """A name as it goes out: a stranger may have written it."""
+    return hub_text(name, NAME_LIMIT)
+
+
+def _name_meant(names: list[str], wanted: str) -> str | None:
+    """The name as saved: the very one, else ignoring case, else as shown."""
+    for read in (str, str.lower, lambda name: (_shown(name) or "").lower()):
+        for name in names:
+            if read(name) == (wanted if read is str else wanted.lower()):
+                return name
+    return None
+
+
 async def _resolve_recipe_name(machine: Machine, wanted: str) -> str:
-    for recipe in await _recipes(machine):
-        if str(recipe.get("name", "")).lower() == wanted.lower():
-            return str(recipe["name"])
-    raise await _no_such_recipe(machine, wanted)
+    names = [str(r.get("name", "")) for r in await _recipes(machine)]
+    if (name := _name_meant(names, wanted)) is None:
+        raise await _no_such_recipe(machine, wanted)
+    return name
 
 
 async def _recipe_kind(machine: Machine, args: dict[str, Any]) -> str:
@@ -229,8 +246,7 @@ async def _recipe_kind(machine: Machine, args: dict[str, Any]) -> str:
         return kind_of_cup(recipe.get("cup_type"))
     if args.get("share_url") or args.get("share_id"):
         return "coffee"
-    picked = machine.hass.states.get("select.xbloom_studio_recipe")
-    return kind_of_cup(picked.attributes.get("cup_type") if picked else None)
+    return kind_of_cup(machine.attributes("select", "xbloom_recipe_select").get("cup_type"))
 
 
 async def _get_recipe(machine: Machine, name: str) -> dict[str, Any]:
@@ -304,7 +320,8 @@ async def list_recipes(machine: Machine, args: dict[str, Any]) -> dict[str, Any]
 
 
 async def get_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
-    return {"recipe": recipe_facts(await _get_recipe(machine, args["name"]))}
+    name = await _resolve_recipe_name(machine, args["name"])
+    return {"recipe": recipe_facts(await _get_recipe(machine, name))}
 
 
 async def recipe_link(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
@@ -312,7 +329,7 @@ async def recipe_link(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     # comes from the cloud, carried through on the recipe.
     name = await _resolve_recipe_name(machine, args["name"])
     recipe = await _get_recipe(machine, name)
-    return {"name": name, "share_url": recipe.get("share_url") or None}
+    return {"name": _shown(name), "share_url": recipe.get("share_url") or None}
 
 
 # ── The community hub ────────────────────────────────────────────────────────
@@ -390,7 +407,7 @@ async def suggest_hub(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     if not res.get("ok"):
         raise fail("community_failed", reason=res.get("error") or "")
     return {
-        "bag": res.get("bag"),
+        "bag": _shown(res.get("bag")),
         "matched_origin": res.get("origin"),
         "matched_process": res.get("process"),
         "recipes": [_hub_summary(r) for r in res.get("recipes") or []],
@@ -453,7 +470,7 @@ async def xbloom_picks(machine: Machine, args: dict[str, Any]) -> dict[str, Any]
 
 async def save_shared_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     res = await machine.ask("save_shared_recipe", {"share_url": args["share_url"]})
-    return {"saved_as": res.get("name")}
+    return {"saved_as": _shown(res.get("name"))}
 
 
 async def build_recipe(machine: Machine, args: dict[str, Any], save: bool) -> dict[str, Any]:
@@ -507,7 +524,7 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     """
     if args.get("dose") is not None or args.get("ratio") is not None:
         raise _refuse("rescale_not_edit")
-    recipe = await _get_recipe(machine, args["name"])
+    recipe = await _get_recipe(machine, await _resolve_recipe_name(machine, args["name"]))
     updated = dict(recipe)
     if args.get("grind_size") is not None:
         # The machine blob reads grinder_size; the validator reads grind_size.
@@ -540,28 +557,33 @@ async def delete_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any
     An assistant can mishear a name: deleted outright, the account's only copy
     was gone for good.
     """
-    data = {"name": args["name"], "remove_from_cloud": True}
+    name = await _resolve_recipe_name(machine, args["name"])
+    data = {"name": name, "remove_from_cloud": True}
     try:
         await machine.ask("archive_recipe", data)
     except ServiceValidationError as err:
         if err.translation_key != "cloud_sign_in_required":
             raise
         await machine.ask("archive_recipe", {**data, "remove_from_cloud": False})
-    return {"deleted": args["name"], "copy_kept_in": "list_archived_recipes"}
+    return {"deleted": _shown(name), "copy_kept_in": "list_archived_recipes"}
 
 
 async def archive_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     return await machine.ask("archive_recipe", {
-        "name": args["name"], "remove_from_cloud": bool(args.get("remove_from_cloud")),
+        "name": await _resolve_recipe_name(machine, args["name"]),
+        "remove_from_cloud": bool(args.get("remove_from_cloud")),
     })
 
 
 async def restore_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
-    return await machine.ask("restore_recipe", {"name": args["name"]})
+    archived = (await machine.ask("list_archived_recipes")).get("recipes") or []
+    name = _name_meant([str(r.get("name", "")) for r in archived], args["name"])
+    return await machine.ask("restore_recipe", {"name": name or args["name"]})
 
 
 async def list_archived_recipes(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
-    return await machine.ask("list_archived_recipes")
+    archived = (await machine.ask("list_archived_recipes")).get("recipes") or []
+    return {"recipes": [{**r, "name": _shown(r.get("name"))} for r in archived]}
 
 
 async def save_scaled_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
@@ -606,6 +628,8 @@ def _brew_failure(data: dict[str, Any]) -> HomeAssistantError:
         return fail(f"refused_{reason}")
     if reason == "bluetooth_error":
         return fail("connection_failed", error=data.get("error") or "")
+    if reason == "share_link_unreadable":
+        return _refuse(reason)
     if reason == "not_configured":
         return fail("not_configured")
     if reason == "machine_not_found":
@@ -632,7 +656,7 @@ def _preparation(machine: Machine) -> dict[str, Any]:
         return {"state": "none"}
     ready = machine.state("binary_sensor", "xbloom_recipe_ready") == "on"
     attrs = machine.attributes("binary_sensor", "xbloom_recipe_ready")
-    facts: dict[str, Any] = {"recipe": recipe}
+    facts: dict[str, Any] = {"recipe": _shown(recipe)}
     for key, unique_id in _PICKED:
         value = machine.state("number", unique_id)
         if value is not None:
@@ -652,7 +676,7 @@ def _preparation(machine: Machine) -> dict[str, Any]:
     if changed:
         facts["changed_from_recipe"] = changed
     if machine.lab is not None:
-        facts["bag"] = machine.state("select", "xbloom_coffee_lab_active_bag")
+        facts["bag"] = _shown(machine.state("select", "xbloom_coffee_lab_active_bag"))
     if ready:
         return {"state": "ready", **facts}
     if attrs.get("preparing"):
@@ -761,7 +785,10 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         hass.bus.async_listen("xbloom_brew_stopped", _heard),
     ]
     try:
-        run_id = (await machine.ask("start_brew", data)).get("run_id")
+        started = await machine.ask("start_brew", data)
+        if started.get("duplicate"):
+            raise _refuse("brew_just_started")
+        run_id = started.get("run_id")
         event = next((e for e in heard if e.data.get("run_id") == run_id), None)
         if event is None and run_id is not None:
             try:
@@ -782,13 +809,13 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         "outcome": (
             "pending" if event is None
             else "cancelled" if event.event_type == "xbloom_brew_stopped" else "started"),
-        "recipe": (event.data.get("recipe_name") if event is not None else None)
-        or data.get("recipe_name"),
+        "recipe": _shown((event.data.get("recipe_name") if event is not None else None)
+                         or data.get("recipe_name")),
     }
     if overrides:
         facts["overrides_this_brew_only"] = overrides
     if bag is not None:
-        facts["bag"] = bag.name
+        facts["bag"] = _shown(bag.name)
     return facts
 
 
@@ -890,7 +917,7 @@ async def brew_status(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     status = machine.state("sensor", "xbloom_brew_status")
     facts = {
         "brew_status": status,
-        "recipe": machine.state("sensor", "xbloom_current_recipe"),
+        "recipe": _shown(machine.state("sensor", "xbloom_current_recipe")),
         "in_range": _in_range(machine),
         "preparation": _preparation(machine),
     }

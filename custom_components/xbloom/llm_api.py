@@ -8,6 +8,7 @@ bags there are now.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -17,8 +18,10 @@ from homeassistant.helpers import llm
 from homeassistant.util.json import JsonObjectType
 
 from . import tool_coffee_lab, tool_xbloom
-from .coffee_lab.lab import CoffeeLab
+from .coffee_lab.lab import STORE_UNREACHABLE, CoffeeLab
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 API_ID = DOMAIN
 
@@ -97,7 +100,13 @@ class XBloomAPI(llm.API):
         targets = tuple(sorted(callbacks.targets)) if callbacks is not None else ()
         tools: list[llm.Tool] = [XBloomTool(lab, targets)]
         if lab is not None:
-            beans = await lab.store.async_list_beans()
+            try:
+                beans = await lab.store.async_list_beans()
+            except STORE_UNREACHABLE as err:
+                # The names are a hint. Without them the tools still work, the
+                # machine's included, which needs no record of coffee.
+                _LOGGER.warning("xbloom: the bags could not be read to name them: %s", err)
+                beans = []
             tools.append(CoffeeLabTool(lab, tool_coffee_lab.describe(beans)))
         return llm.APIInstance(
             api=self, api_prompt=API_PROMPT, llm_context=llm_context, tools=tools,

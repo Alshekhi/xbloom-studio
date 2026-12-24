@@ -545,3 +545,17 @@ async def test_reauth_updates_credentials_without_reconciling() -> None:
     assert _saved_creds(coord)[CONF_CLOUD_TOKEN] == "tok-fresh"
     coord._cloud.create_recipe.assert_not_called()
     coord.store.async_replace_all.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_page_for_an_answer_archives_nothing() -> None:
+    class NoAnswer(XBloomAPIError, ValueError):
+        """As the library raises it."""
+
+    coord = _make(stored=[LOCAL_RECIPE])
+    coord._cloud.create_recipe = AsyncMock(side_effect=NoAnswer("not JSON"))
+    coord.archive.async_add = AsyncMock()
+    with pytest.raises(XBloomAPIError):
+        await coord.async_finalize_login(**LOGIN)
+    coord.archive.async_add.assert_not_awaited()
+    coord.store.async_delete.assert_not_awaited()

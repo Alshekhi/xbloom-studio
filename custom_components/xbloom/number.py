@@ -34,7 +34,7 @@ from .tool_common import first_pour_temperature, require_machine_control, water_
 from .const import DOMAIN, SIGNAL_TASTE, TASTE_GRIND
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
-from .prepare import temperature_slider_value
+from .prepare import picked_recipe_changed, temperature_slider_value
 from xbloom import spec
 from xbloom.brew_scale import with_first_pour_temperature
 from xbloom.ble import packet_grinder_set
@@ -423,8 +423,11 @@ class _XBloomRecipeOverrideNumber(_XBloomNumberBase):
         self._seed_from_recipe()
 
         @callback
-        def _on_recipe_change(_event) -> None:
-            self._seed_from_recipe()
+        def _on_recipe_change(event) -> None:
+            # The library changing also writes the picker, with its options;
+            # what was set by hand stays unless the recipe itself changed.
+            if picked_recipe_changed(event):
+                self._seed_from_recipe()
 
         self.async_on_remove(
             async_track_state_change_event(

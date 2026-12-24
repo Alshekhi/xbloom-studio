@@ -8,7 +8,11 @@ on. Now such a brew is followed as if Home Assistant had started it, with
 nothing sent to the machine.
 """
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from homeassistant.exceptions import HomeAssistantError
 
 from xbloom import ble
 
@@ -213,3 +217,34 @@ async def test_the_started_brew_carries_its_pour_plan():
     # The plan is the recipe as sent, after the prepare step scaled it.
     [pour] = started[0]["pours"]
     assert (pour["water_ml"], pour["wait_s"]) == (started[0]["recipe_water_ml"], 0)
+
+
+async def test_the_entities_hear_that_the_brew_is_followed_not_that_one_started():
+    _hass, entry, _handlers, _session, followers, tasks = await _rig()
+    phases = []
+    frames, capture = _frames_through_the_session()
+    with capture, _machine_in_range(), patch(
+        "homeassistant.helpers.dispatcher.async_dispatcher_send",
+        lambda _hass, signal, *args: phases.extend(args) if "brewlife" in signal else None,
+    ):
+        await entry.runtime_data.preparer._prepare({"dose": 15})
+        _hear(followers, RECIPE_SCREEN, BUTTON)
+        await _settle()
+        for frame in frames:
+            await frame({"cmd": 40512})
+        await asyncio.gather(*tasks)
+        await entry.tasks[0]
+    assert phases == ["followed", "ended"]
+
+
+async def test_a_link_that_cannot_be_read_is_not_a_recipe_left_unpicked():
+    hass, entry, handlers, *_ = await _rig()
+    client = entry.runtime_data.client
+    client.get_recipe_by_share_id = AsyncMock(side_effect=ValueError("gone"))
+    client.share_id_from_url = MagicMock(return_value="1")
+    with _machine_in_range():
+        await handlers["start_brew"](MagicMock(data={"share_id": "1"}))
+        assert [e["reason"] for e in _fired(hass, "xbloom_brew_failed")] == ["share_link_unreadable"]
+        with pytest.raises(HomeAssistantError) as refused:
+            await entry.runtime_data.preparer._prepare({"share_id": "1"})
+    assert refused.value.translation_key == "share_link_unreadable"

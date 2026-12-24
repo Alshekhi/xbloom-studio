@@ -1239,6 +1239,15 @@
     },
     "todays_cup_none": {
       "message": "There is no cup on offer today."
+    },
+    "brew_just_started": {
+      "message": "A brew was started a moment ago, so this start was ignored."
+    },
+    "share_link_unreadable": {
+      "message": "The recipe's share link could not be read. Check the link, or try again later."
+    },
+    "rate_brew_which": {
+      "message": "Several cups are waiting for an answer: {brews}. Give the brew_id of the one meant: {ids}."
     }
   },
   "services": {
@@ -1973,7 +1982,7 @@
       "fields": {
         "brew_id": {
           "name": "Brew id",
-          "description": "The brew, or any cup of its question. The oldest question due when left out."
+          "description": "The brew, or any cup of its question. Needed when several brews are waiting for an answer."
         },
         "verdict": {
           "name": "Verdict",

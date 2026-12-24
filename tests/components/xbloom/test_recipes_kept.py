@@ -116,7 +116,9 @@ async def test_an_assistant_s_delete_keeps_a_copy(signed_in):
     from custom_components.xbloom.tool_xbloom import ACTIONS
     calls = []
 
-    async def ask(service, data):
+    async def ask(service, data=None):
+        if service == "list_recipes":
+            return {"recipes": [{"name": "Kenya"}]}
         calls.append((service, data["remove_from_cloud"]))
         if data["remove_from_cloud"] and not signed_in:
             raise ServiceValidationError(translation_domain="xbloom", translation_key="cloud_sign_in_required")
@@ -173,6 +175,9 @@ async def test_an_app_recipe_off_the_half_steps_can_be_edited_with_its_water_lef
     coordinator.data = [APP_RECIPE]
     result = await handlers["update_recipe"](_call(recipe_json=json.dumps({**APP_RECIPE, **change})))
     assert result["ok"] is ok, result
+    if ok:
+        saved = coordinator.async_replace_recipe.await_args.args[0]
+        assert recipe_to_cloud_body(saved)["grandWater"] == 16.2
 
 
 async def test_an_assistant_saving_bypass_water_replaces_nothing_and_hears_the_name():

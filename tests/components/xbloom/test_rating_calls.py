@@ -176,13 +176,13 @@ async def test_a_dashboard_cup_of_an_agent_s_coffee_moves_the_call_after_it(time
 def test_the_rating_message_is_its_own_message_after_the_ending():
     from custom_components.xbloom.callbacks import Callbacks
 
-    callbacks = Callbacks(MagicMock(), {})
+    callbacks = Callbacks(MagicMock(), {"phone": MagicMock()})
     callbacks.send_rating_due("phone", {"member": "m"}, [
         {"brew_id": "b1", "brew_ids": ["b0", "b1"], "run_id": "r1", "recipe": "Test Hot",
          "bag": "Kenya", "changes": []},
         {"brew_id": "b2", "run_id": "r2", "recipe": "Test Iced", "bag": "Kenya", "changes": []},
     ])
-    message = callbacks._queue.get_nowait()
+    message = callbacks._queues["phone"].get_nowait()
     data = message.payload["data"]
     assert message.payload["type"] == "xbloom.rating.due"
     assert (data["event"], data["final"], data["run_id"]) == ("rating_due", False, "r2")
@@ -200,3 +200,14 @@ async def test_the_event_is_fired_once_for_a_question(timers):
     RatingAsker(hass, lab, callbacks).start()
     await _fire_all(hass, timers)
     assert len(hass.bus.fired) == 1
+
+
+async def test_with_no_callback_target_the_event_still_asks(timers):
+    lab, _store, bag = await _lab()
+    hass = FakeHass()
+    RatingAsker(hass, lab, None).start()
+    await _brew(lab, bag, "r1")
+    await _settle(hass)
+    await _fire(hass, timers)
+    await _settle(hass)
+    assert lab.rating_questions[0]["announced"]

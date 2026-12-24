@@ -87,7 +87,9 @@ A box is counted in **pods** — give how many it holds when adding it — and i
 finished when the last is used. When the machine reads a pod's recipe card
 while Connect holds the link, the box in use keeps it if the card is its own,
 and learns the card if it has none yet; otherwise a box that knows the card is
-put in use, an open one before an unopened one.
+put in use, an open one before an unopened one. A card no box knows is taught
+to the only other coffee without one, and that box is put in use; when it
+cannot be told, no box is left in use and the pod is counted from none.
 
 Changing an item between a box and a bag or tea clears its amount, since pods
 and grams do not convert; give the new amount to count it again. An xPod brew
@@ -142,7 +144,8 @@ the dose is how much is made, so it makes no question of its own —
 and not again once it has a verdict. Cups of the same one brewed close
 together share a question, and its answer is kept on each of them; a
 different recipe, bag or setting gets a question of its own. Up to three are
-open at once, asked oldest first.
+open at once, asked oldest first. An answer given through an assistant or the
+action names the cup when several are waiting.
 
 Beside the verdict, how it tasted can be kept — body, acidity, sweetness and
 clarity, how it was hot, warm and cool, overall, the finish — and a **Next

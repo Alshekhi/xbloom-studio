@@ -33,6 +33,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import aiohttp
@@ -154,6 +155,8 @@ async def deliver(
             async with session.post(
                 target.url, data=body, headers=headers_for(target, message.id, body),
                 timeout=aiohttp.ClientTimeout(total=TIMEOUT_S),
+                # A signed message goes to the address set up, and nowhere else.
+                allow_redirects=False,
             ) as resp:
                 if 200 <= resp.status < 300:
                     _LOGGER.debug("%s → %s accepted (%s)", kind, target.name, resp.status)
@@ -196,7 +199,7 @@ class Callbacks:
         self._pending: dict[str, Pending] = {}
         # The brew the machine is on now, which progress and faults belong to.
         self._running: str | None = None
-        self._queue: asyncio.Queue[Message] = asyncio.Queue()
+        self._queues: dict[str, asyncio.Queue[Message]] = {name: asyncio.Queue() for name in targets}
         self._send = send
         # The switch reads low and the cup is not known to finish.
         self._water_short = False
@@ -222,7 +225,7 @@ class Callbacks:
             k: v for k, v in data.items()
             if k not in ("context", "recipe_name") and v is not None
         }
-        self._queue.put_nowait(Message(pending.target, {
+        self._put(Message(pending.target, {
             # type / timestamp / data is the envelope Standard Webhooks recommends.
             "type": f"xbloom.brew.{event}",
             "timestamp": dt_util.utcnow().isoformat(),
@@ -270,7 +273,7 @@ class Callbacks:
 
         brews = question_brews(questions)
         first = brews[0]
-        self._queue.put_nowait(Message(target, {
+        self._put(Message(target, {
             "type": "xbloom.rating.due",
             "timestamp": dt_util.utcnow().isoformat(),
             "data": {
@@ -359,18 +362,25 @@ class Callbacks:
     # -- sending -----------------------------------------------------------
 
     async def async_run(self) -> None:
-        """One worker, so a fault never overtakes the ending that follows it."""
+        """One worker a target: a fault never overtakes the ending that follows
+        it, and a target that is down holds up no other."""
+        await asyncio.gather(*(self._async_deliver_to(t) for t in self.targets.values()))
+
+    async def _async_deliver_to(self, target: Target) -> None:
         session = async_get_clientsession(self.hass)
         while True:
-            message = await self._queue.get()
-            target = self.targets.get(message.target)
-            if target is None:
-                _LOGGER.error("No callback target called %s", message.target)
-                continue
-            if self._send is not None:
-                await self._send(target, message)
-            else:
-                await deliver(session, target, message)
+            message = await self._queues[target.name].get()
+            try:
+                await (self._send or partial(deliver, session))(target, message)
+            except Exception:  # noqa: BLE001 — one message must not end the rest
+                _LOGGER.exception("Callback %s to %s not sent",
+                                  message.payload.get("type"), target.name)
+
+    def _put(self, message: Message) -> None:
+        if message.target not in self._queues:
+            _LOGGER.error("No callback target called %s", message.target)
+            return
+        self._queues[message.target].put_nowait(message)
 
     def async_listen(self) -> Callable[[], None]:
         """Listen to the brew's events and entities; returns the call that stops it."""

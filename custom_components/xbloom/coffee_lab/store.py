@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from .models import SELECTABLE, Bean, Brew, Review
@@ -60,6 +61,10 @@ class Storage(Protocol):
     async def async_save(self, data: Any) -> None: ...
 
 
+def _today() -> str:
+    return dt_util.now().date().isoformat()
+
+
 class CoffeeLabStore(ABC):
     """What Coffee Lab asks of any store."""
 
@@ -80,6 +85,8 @@ class CoffeeLabStore(ABC):
 
     async def async_add_bean(self, **values: Any) -> Bean:
         """A new bag, given its fields other than `id`."""
+        if values.get("status") == "open" and not values.get("opened_on"):
+            values["opened_on"] = _today()
         bean = await self._async_add_bean(**values)
         if bean.status == "open":
             self._report_opened(bean)
@@ -92,6 +99,9 @@ class CoffeeLabStore(ABC):
         reported here once, whichever way it was opened.
         """
         before = await self.async_get_bean(bean_id)
+        if (changes.get("status") == "open" and before.status != "open"
+                and not before.opened_on and "opened_on" not in changes):
+            changes["opened_on"] = _today()
         bean = await self._async_update_bean(bean_id, **changes)
         if before.status != "open" and bean.status == "open":
             self._report_opened(bean)
@@ -154,12 +164,13 @@ class CoffeeLabStore(ABC):
         )
         if start_tracking:
             changes["tracked"] = True
+        if open_bag:
+            changes["status"] = "open"
+            if not (await self.async_get_bean(bean_id)).opened_on:
+                changes["opened_on"] = today
         if finish:
             changes["status"] = "finished"
             changes["finished_on"] = today
-        elif open_bag:
-            changes["status"] = "open"
-            changes["opened_on"] = today
         return await self.async_update_bean(bean_id, **changes)
 
 

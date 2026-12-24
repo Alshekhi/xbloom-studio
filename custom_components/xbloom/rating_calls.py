@@ -47,7 +47,7 @@ def _key(ask: dict[str, Any]) -> str:
 
 
 class RatingAsker:
-    def __init__(self, hass: HomeAssistant, lab: CoffeeLab, callbacks: Callbacks) -> None:
+    def __init__(self, hass: HomeAssistant, lab: CoffeeLab, callbacks: Callbacks | None) -> None:
         self._hass = hass
         self._lab = lab
         self._callbacks = callbacks
@@ -66,7 +66,7 @@ class RatingAsker:
 
     @callback
     def _on_question(self, question: dict[str, Any]) -> None:
-        caller = self._callbacks.caller_of(question.get("run_id"))
+        caller = self._callbacks.caller_of(question.get("run_id")) if self._callbacks else None
         if caller is None:
             # Started on the dashboard or at the machine: no caller to ask,
             # but Home Assistant's event is due later now, and so may be a
@@ -122,8 +122,10 @@ class RatingAsker:
                 await self._lab.async_note_question(question["brew_id"], announced=True)
             return
         ask = questions[-1]["ask"]
-        if ask.get("target") not in self._callbacks.targets:
+        if self._callbacks is None or ask.get("target") not in self._callbacks.targets:
             _LOGGER.warning("xbloom: the brew's caller %s is no longer a target", ask.get("target"))
+            for question in questions:
+                await self._lab.async_note_question(question["brew_id"], asked=True)
             return
         self._callbacks.send_rating_due(ask["target"], ask.get("context"), questions)
         for question in questions:

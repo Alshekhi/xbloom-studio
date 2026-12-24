@@ -61,7 +61,7 @@ BREW_FIELDS = {
 # Notion's option names for the store-neutral values, both ways.
 STATUS = {"unopened": "Unopened", "open": "Open", "finished": "Finished", "archived": "Archived"}
 TRACKING = {True: "Tracked", False: "Untracked"}
-OUTCOME = {"confirmed": "Confirmed", "presumed": "Presumed"}
+OUTCOME = {"confirmed": "Confirmed", "presumed": "Presumed", "stopped": "Stopped"}
 # Cup labels from spec, onto the dripper options the database has used.
 DRIPPER = {"xPod": "XPod", "Omni dripper": "Omni", "Other": "Other", "Tea": "Tea"}
 # A brew with no brewer is written as Other, and Other reads back as none.
@@ -308,7 +308,10 @@ def brew_from_page(page: dict) -> Brew:
         water_ml=_number(props.get("Water g")),
         dripper={v: k for k, v in DRIPPER.items()}.get(dripper or "", dripper),
         recipe=_plain(props.get("Recipe")) or None,
-        outcome={v: k for k, v in OUTCOME.items()}.get(_select(props.get("Outcome")) or ""),
+        # A brew stopped before Outcome said so is told by its review reason,
+        # which stays when Needs Review is unticked.
+        outcome={v: k for k, v in OUTCOME.items()}.get(_select(props.get("Outcome")) or "") or (
+            "stopped" if _select(props.get("Review Reason")) == "stopped_after_grinding" else None),
         settings={k: v for k, v in settings.items() if v is not None},
         run_id=_plain(props.get("Run ID")) or None,
         review=(
@@ -528,6 +531,9 @@ class NotionStore(CoffeeLabStore):
                 ) from err
             raise fail("notion_failed", error=str(err)) from err
 
+    async def _async_schema(self, database_id: str) -> dict[str, Any]:
+        return (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
+
     async def _ensure_columns(self, database_id: str, props: dict[str, Any]) -> None:
         """Add the number, text, date and link columns `props` writes that the database lacks.
 
@@ -538,10 +544,13 @@ class NotionStore(CoffeeLabStore):
             for kind in ("number", "rich_text", "date", "url") if kind in value
         }
         async with self._schema_lock:
-            if self._columns.get(database_id) is None:
-                schema = (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
-                self._columns[database_id] = {n: (p or {}).get("type") for n, p in schema.items()}
-            columns = self._columns[database_id]
+            columns = self._columns.get(database_id)
+            if columns is None or any(n not in columns for n in kinds):
+                # Read afresh before adding: a column added in Notion since,
+                # as another type, would be turned into this one.
+                columns = {n: (p or {}).get("type")
+                           for n, p in (await self._async_schema(database_id)).items()}
+                self._columns[database_id] = columns
             for name, kind in kinds.items():
                 _same_type(name, columns.get(name), kind)
             missing = {n: k for n, k in kinds.items() if n not in columns}
@@ -568,8 +577,11 @@ class NotionStore(CoffeeLabStore):
         if not wanted:
             return
         async with self._schema_lock:
-            if not all((database_id, n) in self._options for n in wanted):
-                schema = (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
+            if any(values - self._options.get((database_id, n), set())
+                   for n, (_, values) in wanted.items()):
+                # Read afresh before adding: Notion removes an option the new
+                # list leaves out, from the column and from every row.
+                schema = await self._async_schema(database_id)
                 for name, (kind, _) in wanted.items():
                     _same_type(name, (schema.get(name) or {}).get("type"), kind)
                     options = ((schema.get(name) or {}).get(kind) or {}).get("options") or []

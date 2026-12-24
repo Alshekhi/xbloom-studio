@@ -79,6 +79,10 @@ def snapped_ratio(recipe: Mapping[str, Any]) -> float | None:
     ratio = water_ratio(recipe)
     if ratio is None:
         return None
+    return snap_ratio(ratio)
+
+
+def snap_ratio(ratio: float) -> float:
     step = spec.RATIO_DENOM.step
     return min(spec.RATIO_DENOM.max, max(spec.RATIO_DENOM.min, round(ratio / step) * step))
 

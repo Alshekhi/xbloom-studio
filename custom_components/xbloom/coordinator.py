@@ -445,8 +445,8 @@ class XBloomCoordinator(DataUpdateCoordinator):
         for recipe in await self.async_local_only_recipes(member_id, token):
             try:
                 await self._cloud.create_recipe(member_id, token, recipe)
-            except XBloomAuthError:
-                raise
+            except (XBloomAuthError, ValueError):
+                raise  # a sign-in or an answer that failed, not this recipe
             except XBloomAPIError as err:
                 _LOGGER.warning(
                     "xbloom cloud: uploading local recipe %r failed, so it was archived: %s",

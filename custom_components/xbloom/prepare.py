@@ -81,6 +81,19 @@ def temperature_slider_value(temperature_c: float) -> int:
     return spec.brew_temp_wire_to_display(spec.brew_temp_snap(temperature_c))
 
 
+def picked_recipe_changed(event: Event) -> bool:
+    """Whether the recipe picker now holds another recipe, or this one edited.
+
+    A recipe added to the library changes the picker's options alone.
+    """
+    def recipe(state: Any) -> dict[str, Any] | None:
+        if state is None or state.state in UNUSABLE:
+            return None
+        return {k: v for k, v in state.attributes.items() if k != "options"}
+
+    return recipe(event.data.get("old_state")) != recipe(event.data.get("new_state"))
+
+
 def moved_temperature(brew_temperatures: Any, pours: Any) -> float | None:
     """The first pour's temperature to send, or None when it is the recipe's own.
 
@@ -249,7 +262,9 @@ class BrewPreparer:
         # its pours (moved_temperature).
         same = old.state == new.state and (
             old.attributes.get("pour_temperatures_c") == new.attributes.get("pour_temperatures_c"))
-        if same and event.data["entity_id"] != RECIPE:
+        if event.data["entity_id"] == RECIPE:
+            same = not picked_recipe_changed(event)
+        if same:
             return
         if event.data["entity_id"] == RECIPE and new.state not in UNUSABLE:
             self._cancel_idle_release()

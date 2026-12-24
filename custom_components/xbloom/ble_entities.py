@@ -61,7 +61,8 @@ def signal_event(entry_id: str) -> str:
 
 
 def signal_brew_lifecycle(entry_id: str) -> str:
-    """Brew started/ended: payload str ('started'|'ended')."""
+    """Payload str: 'started' or 'ended', or 'followed' for a brew already
+    running, started with the machine's own button, that is followed from here."""
     return f"xbloom_ble_brewlife_{entry_id}"
 
 
@@ -1084,7 +1085,7 @@ class XBloomBrewEventBleEntity(EventEntity):
 
         @callback
         def _on_lifecycle(phase: str) -> None:
-            self._followed = phase == "started"
+            self._followed = phase in ("started", "followed")
             if phase == "ended":
                 _release_water_latch()
             # Reset both latches at the start of each brew

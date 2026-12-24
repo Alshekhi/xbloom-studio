@@ -345,3 +345,16 @@ async def test_every_brew_written_is_told_at_once():
     await lab.async_consume(bean_id=untracked.id, grams=18, run_id="r2")
     await lab.async_consume(bean_id=None, grams=18, run_id="r3")
     assert len(told) == 3 and all(b.dose_g == 18 for b in told)
+
+
+@pytest.mark.parametrize("enable", [False, True])
+async def test_switching_coffee_lab_off_or_on_keeps_where_it_is_kept(enable):
+    flow, entry = _options_flow({**_NOTION, "coffee_lab": not enable})
+    await flow.async_step_coffee_lab({"enable": enable, "brewers": ["V60"], "store": "notion"})
+    assert flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]["coffee_lab_store"] == "notion"
+
+
+async def test_notion_chosen_while_switched_off_and_never_connected_is_not_kept():
+    flow, entry = _options_flow({"coffee_lab_store": "local"})
+    await flow.async_step_coffee_lab({"enable": False, "brewers": ["V60"], "store": "notion"})
+    assert flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]["coffee_lab_store"] == "local"

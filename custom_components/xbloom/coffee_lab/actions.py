@@ -200,6 +200,13 @@ def question_facts(question: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _waiting_for_an_answer(lab: CoffeeLab) -> list[dict[str, Any]]:
+    """The cups an answer could be about: each open question, and the one being
+    asked what was wrong with it."""
+    asked = lab.issue_question
+    return [*lab.rating_questions, *([asked] if asked else [])]
+
+
 async def rate_brew(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
     """What someone said about a brew: a verdict, how it tasted, what to change.
 
@@ -211,6 +218,18 @@ async def rate_brew(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
     issue = args.get("issue")
     if not (args.get("verdict") or tasting or next_change or issue):
         raise refuse("rate_brew_empty")
+    if not args.get("brew_id") and len(waiting := _waiting_for_an_answer(lab)) > 1:
+        from ..community import hub_text
+
+        # Which cup was meant is for the person to say, not a guess.
+        # Names short, and the ids apart: a message's values are cut at 200.
+        raise refuse(
+            "rate_brew_which",
+            brews="; ".join(f"{n}. " + ", ".join(
+                filter(None, (hub_text(q.get(key), 20) for key in ("recipe", "bag"))))
+                for n, q in enumerate(waiting, 1)),
+            ids="; ".join(f"{n}. {q['brew_id']}" for n, q in enumerate(waiting, 1)),
+        )
     try:
         brew = await lab.async_rate(
             verdict=args.get("verdict"), brew_id=args.get("brew_id"),

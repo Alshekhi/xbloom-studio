@@ -206,6 +206,7 @@ variables:
       'machine_not_found': ('the machine could not be found', 'تعذر العثور على الجهاز'),
       'bluetooth_error': ('the Bluetooth connection failed', 'فشل الاتصال عبر البلوتوث'),
       'recipe_not_found': ('the recipe could not be found', 'تعذر العثور على الوصفة'),
+      'share_link_unreadable': ('the recipe link could not be read', 'تعذرت قراءة رابط الوصفة'),
       'not_configured': ('no machine is set up', 'لا يوجد جهاز مُعد'),
       'machine_busy': ('the machine is busy', 'الآلة مشغولة'),
       'not_ready': ('the machine is not ready after a power cut — put it back on its standby screen',

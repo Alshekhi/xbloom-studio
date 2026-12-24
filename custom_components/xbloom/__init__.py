@@ -79,7 +79,7 @@ from .versions import VersionDesk
 from .coffee_names import HubNames
 from .community import (
     HUB_ERRORS, CommunityBrowser, NotForThisMachine, active_bag, bag_remaining_g, hub_text,
-    studio_recipe, suggest, bag_coffee,
+    library_name, studio_recipe, suggest, bag_coffee,
 )
 from . import llm_api
 from xbloom.client import XBloomClient
@@ -851,7 +851,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     api_client.share_id_from_url(share_url) if share_url else share_id
                 )
                 recipe = await api_client.get_recipe_by_share_id(resolved_id)
-                name = recipe.get("name", "(shared)")
+                # A stranger's text, spoken and read by assistants: the same
+                # clean line the library would keep.
+                name = library_name(recipe.get("name")) or "(shared)"
+                recipe = {**recipe, "name": name}
                 _LOGGER.info(
                     "%s: resolved shared recipe '%s' (id=%s)",
                     log_label, name, recipe.get("id"),
@@ -955,6 +958,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             brew_session["task"] = None
             brew_session["cancelled_by"] = None
 
+    def _by_link(data) -> bool:
+        return bool(data.get("share_url") or data.get("share_id"))
+
     async def _brew_recipe(data, log_label: str) -> tuple[dict | None, str | None, dict | None]:
         """The recipe a brew sends: resolved, with its per-brew overrides.
 
@@ -1026,7 +1032,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         require_machine_control(entry)
         recipe, recipe_name, saved = await _brew_recipe(data, "xbloom.prepare_brew")
         if recipe is None:
-            raise refuse("no_recipe_selected")
+            raise refuse("share_link_unreadable" if _by_link(data) else "no_recipe_selected")
 
         def _not_prepared(reason: str, error: HomeAssistantError) -> HomeAssistantError:
             # Carried on the error for the preparer, which says it out loud
@@ -1350,7 +1356,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     entry.runtime_data.callbacks.forget(meta["run_id"])
                 raise
         if recipe is None:
-            _fire_failed("recipe_not_found", data.get("recipe_name"))
+            _fire_failed("share_link_unreadable" if _by_link(data) else "recipe_not_found",
+                         data.get("recipe_name"))
             return {"run_id": meta["run_id"]}
 
         # Set when the machine reports it has stopped brewing. This is the
@@ -1604,9 +1611,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             # machine has taken the brew: see where it is fired below. A brew
             # the machine started is already under way, and the entities have
             # followed it from its first frame: resetting them now would put
-            # Brew Status back to idle mid-grind.
-            if adopted is None:
-                async_dispatcher_send(hass, signal_brew_lifecycle(entry.entry_id), "started")
+            # Brew Status back to idle mid-grind. "followed" says only that its
+            # tank and its end are reported from here.
+            async_dispatcher_send(
+                hass, signal_brew_lifecycle(entry.entry_id),
+                "started" if adopted is None else "followed")
 
             # While Connect holds the link the brew runs over it: the machine
             # takes one connection at a time, and closing the session to open
@@ -2933,9 +2942,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                        if str(r.get("id")) == str(recipe.get("id"))), None)
         # An app recipe can hold water off this validator's half steps (1:16.2);
         # an edit that leaves its water alone is not refused for it.
-        if errors.get("pours") == "volume_total_mismatch" and stored is not None and (
-                _water_of(normalize_recipe(stored)) == _water_of(recipe)):
-            del errors["pours"]
+        if stored is not None and _water_of(normalize_recipe(stored)) == _water_of(recipe):
+            if errors.get("pours") == "volume_total_mismatch":
+                del errors["pours"]
+            # Nor is its ratio rounded: the account and the sliders read it.
+            recipe = {k: v for k, v in recipe.items() if k not in ("ratio", "water_ratio")} | {
+                k: stored[k] for k in ("ratio", "water_ratio") if k in stored}
         if errors:
             _LOGGER.warning("xbloom.update_recipe: rejected — %s", errors)
             return {"ok": False, "error": _describe_errors(errors), "errors": errors}
@@ -3266,12 +3278,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         entry.runtime_data.callbacks = callbacks
         entry.async_on_unload(callbacks.async_listen())
         entry.async_create_background_task(hass, callbacks.async_run(), "xbloom callbacks")
-        # A brew a caller started is asked about later, in a message of its
-        # own, once it can have been tasted (rating_calls.py).
-        if entry.runtime_data.coffee_lab is not None:
-            asker = RatingAsker(hass, entry.runtime_data.coffee_lab, callbacks)
-            asker.start()
-            entry.async_on_unload(asker.stop)
+    # How each brew was is asked later, once it can have been tasted: on Home
+    # Assistant's bus, and in a message to whoever started it (rating_calls.py).
+    if entry.runtime_data.coffee_lab is not None:
+        asker = RatingAsker(hass, entry.runtime_data.coffee_lab, entry.runtime_data.callbacks)
+        asker.start()
+        entry.async_on_unload(asker.stop)
 
     # Off the setup path: Home Assistant's blueprint store and the automations
     # it reloads need not be ready for the machine to be.

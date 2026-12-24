@@ -185,3 +185,17 @@ async def test_a_brew_started_at_the_machine_finishes_on_its_done_screen():
         assert _fired(ent).count("brew_done") == 1
         on_event({"cmd": CMD_ENJOY})   # heard late: still one finish
         assert _fired(ent).count("brew_done") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_followed_brew_is_finished_by_its_completion_with_what_that_knows():
+    async with _entity() as (ent, bus, on_event, on_lifecycle):
+        on_event({"cmd": 40502})
+        on_lifecycle("followed")
+        on_event({"cmd": CMD_ENJOY})
+        assert "brew_done" not in _fired(ent)
+        event = MagicMock()
+        event.data = {"outcome": "confirmed", "recipe_name": "K", "focus": {"text": "Plum"}}
+        bus["xbloom_brew_completed"](event)
+    assert _fired(ent).count("brew_done") == 1
+    assert ent._trigger_event.call_args.args[1]["focus"] == "Plum"

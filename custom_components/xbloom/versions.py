@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 from .coffee_lab.lab import CoffeeLab, brew_version
 from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.models import VERDICT_OF, Brew
+from .coffee_lab.stats import made_coffee
 from .const import DOMAIN, SIGNAL_COFFEE_LAB_UPDATED
 from .tool_common import fail, snapped_ratio
 
@@ -136,6 +137,8 @@ def pending_change(
         if not _same_pair(brew, recipe, bean_ids):
             continue
         if not brew.next_change:
+            if not made_coffee(brew):
+                continue  # stopped once ground: no cup has followed the change
             return None
         return {
             "text": brew.next_change,

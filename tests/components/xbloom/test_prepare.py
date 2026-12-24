@@ -105,10 +105,15 @@ class _Rig:
         self.hass.states_by_id[entity_id] = new
         event = SimpleNamespace(data={
             "entity_id": entity_id,
-            "old_state": None if old is None else _State(state=old),
-            "new_state": _State(state=new),
+            "old_state": None if old is None else self._state(entity_id, old),
+            "new_state": self._state(entity_id, new),
         })
         self.preparer._on_change(event)
+
+    @staticmethod
+    def _state(entity_id: str, state: str):
+        # The picker carries the recipe itself.
+        return _State(state=state, attributes={"id": state} if entity_id == prep.RECIPE else {})
 
     def status(self, old: str, new: str):
         self.hass.states_by_id[prep.BREW_STATUS] = new
@@ -602,3 +607,19 @@ async def test_connect_is_kept_while_the_machine_brews_its_own_recipe(rig_factor
     release = rig.preparer._release = AsyncMock()
     rig.preparer._idle_release()
     assert not release.called and rig.delays[-1] == prep.IDLE_RELEASE_S, "asked again later"
+
+
+@pytest.mark.parametrize("new, changed", [
+    ({"id": "1", "dose_g": 18, "options": ["A", "B"]}, False),
+    ({"id": "1", "dose_g": 16, "options": ["A"]}, True),
+    ({"id": "2", "dose_g": 18, "options": ["A"]}, True),
+])
+async def test_a_recipe_added_to_the_library_leaves_what_was_picked(new, changed, rig_factory):
+    rig = rig_factory()
+    event = SimpleNamespace(data={
+        "entity_id": prep.RECIPE,
+        "old_state": _State(state="A", attributes={"id": "1", "dose_g": 18, "options": ["A"]}),
+        "new_state": _State(state="A", attributes=new)})
+    assert prep.picked_recipe_changed(event) is changed
+    rig.preparer._on_change(event)
+    assert bool(rig.timers) is changed

@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from xbloom import spec
 
 from ..const import DOMAIN
-from ..tool_common import first_pour_temperature, snapped_ratio
+from ..tool_common import first_pour_temperature, snap_ratio, snapped_ratio
 from .inventory import (
     DEFAULT_FINISHED_BELOW_G, Deduct, Flag, Skip, decide_consumption, kind_of_cup,
 )
@@ -146,6 +146,9 @@ def version_changes(version: dict[str, Any], saved: dict[str, Any] | None) -> li
         {"setting": key, "value": value, "saved": saved_version[key]}
         for key, value in version.items()
         if value is not None and saved_version[key] is not None and value != saved_version[key]
+        # An app recipe at 1:16.2 brewed as it is was not changed, though the
+        # slider stands at 1:16.
+        and (key != "ratio" or snap_ratio(value) != saved_version[key])
         # A recipe can hold a temperature the brewer has no setting for; it is
         # brewed, but cannot be asked for, so it is no change to keep.
         and (key != "temperature" or spec.brew_temp_is_settable(value))
@@ -399,7 +402,10 @@ class CoffeeLab:
         when it has none yet: the first brew from a box teaches it, so the
         next box of the same coffee, chosen before its first brew, learns it
         too. Otherwise a box known by this card is chosen, an open one before
-        an unopened one.
+        an unopened one. A card no box knows is not the box in use's either:
+        it is taught to the only other coffee whose card is not known yet, and
+        with none, or several, no box is left in use, so the pod is not taken
+        from the wrong one.
         """
         pod_id = str(pod_id or "").strip()
         if not pod_id:
@@ -411,11 +417,30 @@ class CoffeeLab:
             learnt = await self.store.async_update_bean(active.id, pod_id=pod_id)
             self.on_change()
             return learnt
-        boxes = [b for b in await self.store.async_list_beans() if b.kind == "xpod" and b.pod_id == pod_id]
-        known = min(boxes, key=lambda b: b.status != "open", default=None)
-        if known is not None:
-            await self.async_select(known.id)
-        return known
+        def open_first(box: Bean) -> bool:
+            return box.status != "open"
+
+        every = [b for b in await self.store.async_list_beans(selectable_only=False) if b.kind == "xpod"]
+        boxes = [b for b in every if b.status in SELECTABLE]
+        found = min((b for b in boxes if b.pod_id == pod_id), key=open_first, default=None)
+        if found is None:
+            # A finished box still says which coffee a card is.
+            owner = next((b for b in every if b.pod_id == pod_id), None)
+            if owner is not None:
+                fresh = [b for b in boxes if not b.pod_id and b.same_coffee(owner)]
+            else:
+                known = [b for b in every if b.pod_id]
+                fresh = [b for b in boxes if not b.pod_id and not any(b.same_coffee(k) for k in known)]
+                if active is None or any(not b.same_coffee(fresh[0]) for b in fresh):
+                    fresh = []
+            if fresh:
+                found = min(fresh, key=open_first)
+                await self.store.async_update_bean(found.id, pod_id=pod_id)
+            elif active is not None:
+                await self.async_select(None, "xpod")
+        if found is not None:
+            await self.async_select(found.id)
+        return found
 
     async def async_matching(self, name: str) -> list[Bean]:
         """The open or unopened bags called `name`, ignoring case.

@@ -491,7 +491,9 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
             if enabled and user_input.get("store", store) == "notion" and (
                     not connected or user_input.get("notion_reconnect")):
                 return await self.async_step_coffee_lab_notion()
-            kept = "notion" if enabled and user_input.get("store", store) == "notion" else "local"
+            # Kept while switched off too, so switching it on again finds the
+            # same records.
+            kept = "notion" if connected and user_input.get("store", store) == "notion" else "local"
             self.hass.config_entries.async_update_entry(
                 entry, data={**self._without_stock(entry.data), **self._coffee_lab,
                              **self._stock_choices, CONF_COFFEE_LAB_STORE: kept}
