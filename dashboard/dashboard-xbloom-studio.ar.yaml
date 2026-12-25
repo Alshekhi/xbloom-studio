@@ -3233,20 +3233,18 @@ views:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_update
         state: 'on'
+      features:
+      - type: update-actions
     - type: tile
       entity: update.xbloom_studio_firmware
       name:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_firmware

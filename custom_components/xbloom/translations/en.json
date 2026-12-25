@@ -83,7 +83,7 @@
       },
       "cloud_logout": {
         "title": "Sign out of xBloom cloud",
-        "description": "Sign out of {email}? Your recipes go back to the local library (synced ones stay cached here). Firmware updates and cloud recipe editing won't be available until you sign in again.",
+        "description": "Sign out of {email}? Your recipes go back to the local library (synced ones stay cached here). Firmware update checks and cloud recipe editing won't be available until you sign in again.",
         "data": {
           "confirm": "Yes, sign out"
         }

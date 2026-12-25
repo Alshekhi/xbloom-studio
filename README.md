@@ -111,7 +111,7 @@ without Coffee Lab, press **Refresh Recipes** on the Brew tab or the xBloom tab.
 
 This is an independent, community project. It is **not affiliated with, authorized, or endorsed by xBloom**. "xBloom" is used only to say which machine this talks to. It communicates with the machine over its local BLE protocol, worked out for interoperability, which may change at any time with a firmware update and break this integration without warning.
 
-The software is provided **as is, without warranty of any kind**, express or implied. You use it at your own risk, and the authors and contributors are not liable for any damage, loss, or injury resulting from its use. See [Firmware updates](docs/firmware-updates.md) for the risk that matters most.
+The software is provided **as is, without warranty of any kind**, express or implied. You use it at your own risk, and the authors and contributors are not liable for any damage, loss, or injury resulting from its use.
 
 ## License
 

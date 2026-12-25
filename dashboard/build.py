@@ -1198,7 +1198,9 @@ def xbloom_view(t: dict) -> dict:
         # Only while there is an update to act on: "Up-to-date" with two
         # disabled buttons is nothing to do.
         section(t["h_updates"], [
-            tile(update, features=[{"type": "update-actions"}], visibility=[is_(update, "on")])
+            # The machine's firmware is only told of: the xBloom app installs it.
+            tile(update, visibility=[is_(update, "on")],
+                 **({"features": [{"type": "update-actions"}]} if update.endswith("_update") else {}))
             for update in updates
         ], [{"condition": "or", "conditions": [is_(update, "on") for update in updates]}]),
         section(t["h_events"], [
