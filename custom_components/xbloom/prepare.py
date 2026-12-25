@@ -324,6 +324,10 @@ class BrewPreparer:
             self._sent = True
             try:
                 info = await self._prepare(dashboard_brew(self._hass))
+            except asyncio.CancelledError:
+                # Still being prepared when newer picks took its place.
+                self._set_ready(False, None, preparing=self._timer is not None)
+                raise
             except Exception as err:  # noqa: BLE001 — the reason is shown, not raised
                 key = getattr(err, "translation_key", None) or type(err).__name__
                 _LOGGER.warning("xbloom: the picked recipe was not prepared: %s", err)
@@ -372,6 +376,10 @@ class BrewPreparer:
             self._sent = True
             try:
                 info = await self._prepare(dashboard_brew(self._hass))
+            except asyncio.CancelledError:
+                # Still being prepared when newer picks took its place.
+                self._set_ready(False, None, preparing=self._timer is not None)
+                raise
             except Exception as err:
                 self._set_ready(False, getattr(err, "translation_key", None) or type(err).__name__)
                 self._announce_failure(err)

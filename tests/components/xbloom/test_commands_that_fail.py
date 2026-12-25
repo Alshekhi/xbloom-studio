@@ -239,7 +239,7 @@ async def test_a_cancel_calls_off_a_start_still_waiting():
         gate.set()
         run_id = (await start)["run_id"]
         await _settle()
-    assert entry.tasks == []
+    assert entry.tasks == [] and _Link.sent == [], "no stop for a machine that was sent nothing"
     [(name, data)] = _events(hass)
     assert (name, data["by"], data["ground"], data["run_id"]) == (
         "xbloom_brew_stopped", "home_assistant", False, run_id)
@@ -320,15 +320,16 @@ async def test_a_brew_that_never_reached_the_machine_is_simply_cancelled():
     assert len(_FakeBle.instances) == 1, "nothing to stop on the machine"
 
 
-async def test_a_grind_whose_stop_is_never_answered_says_so():
-    session = _Session()
-    send = session.send_confirmed
+async def test_a_grind_whose_stop_nothing_answered_is_stopped_over_another_link():
+    # The link died quietly while it ground: the grinder is still on.
+    class Quiet(_Link):
+        async def send_command(self, name, frame, **kw):
+            await super().send_command(name, frame, **kw)
+            return not (self.number == 0 and name == "grind_stop")
 
-    async def silent_stop(name, frame, **kw):
-        await send(name, frame, **kw)
-        return name != "grind_stop"
-
-    session.send_confirmed = silent_stop
-    with pytest.raises(HomeAssistantError):
-        await (await _grind(session, 0))
-    assert session.sent.count("grind_stop") == 3 and not session.stopped
+    hass, entry = _make_hass(), _Entry()
+    with _found(), patch("xbloom.ble.XBloomBleClient", Quiet):
+        handlers = await _setup_and_get_handlers(hass, entry)
+        with pytest.raises(HomeAssistantError):
+            await handlers["grind"](MagicMock(data={"seconds": 0}))
+    assert _Link.sent[-4:] == [(0, "grind_stop")] * 3 + [(1, "grind_stop")]

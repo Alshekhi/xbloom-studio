@@ -653,3 +653,15 @@ async def test_a_start_waits_for_a_preparation_prepare_brew_is_sending(rig_facto
     assert ended == [True]
     with pytest.raises(prep.PrepareRefused):
         await asked
+    assert (rig.preparer.ready, rig.preparer.preparing) == (False, False)
+
+
+async def test_new_picks_while_one_is_sent_are_still_being_prepared(rig_factory):
+    rig = rig_factory()
+    rig.preparer._prepare = lambda _data: asyncio.Event().wait()
+    rig.change(prep.RECIPE, "A")
+    rig.timers.pop()(None)
+    await asyncio.sleep(0.01)
+    rig.change(prep.DOSE, "18.0")
+    await asyncio.sleep(0.01)
+    assert rig.preparer.preparing

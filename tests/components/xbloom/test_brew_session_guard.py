@@ -227,3 +227,60 @@ async def test_a_brew_still_heard_from_is_not_replaced():
         await handlers["start_brew"](MagicMock(data={}))
         assert len(entry.tasks) == 2
         entry.tasks[1].cancel()
+
+
+async def _brewing():
+    clock = {"t": 1000.0}
+    hass, entry = _make_hass(clock), _Entry()
+    handlers = await _setup_and_get_handlers(hass, entry)
+    await handlers["start_brew"](MagicMock(data={}))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    return clock, hass, entry, handlers, _FakeBle.instances[0].on_event
+
+
+@pytest.fixture
+def machine():
+    with patch("custom_components.xbloom._resolve_ble_device",
+               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
+         patch("xbloom.ble.XBloomBleClient", _FakeBle):
+        yield
+
+
+@pytest.mark.parametrize("frames, quiet_s, replaced", [
+    ([{"cmd": 40515}], 1000, False),                                            # paused by hand
+    ([{"cmd": 40515}, {"cmd": 8023, "activity": 31}], 1000, False),              # and its screen
+    ([{"cmd": 8023, "activity": 12}], 1000, False),                              # waiting for water
+    ([{"cmd": 40502}, {"cmd": 9009}, {"cmd": 40507}], 1000, False),              # the grinder stops after
+    ([{"cmd": 9010}, {"cmd": 40523, "water_ml": 80}], 1000, False),              # a last water total
+    ([{"cmd": 8023, "activity": 12}, {"cmd": 8023, "activity": 35}], 1000, True),  # refilled, then stuck
+    ([{"cmd": 40515}, {"cmd": 40516}], 1000, True),                              # resumed, then stuck
+    ([{"cmd": 8023, "activity": 35}], 60, False),                                # a long wait between pours
+])
+async def test_only_a_stuck_brew_is_replaced(machine, frames, quiet_s, replaced):
+    from homeassistant.exceptions import HomeAssistantError
+    clock, _hass, entry, handlers, hear = await _brewing()
+    for frame in frames:
+        await hear(frame)
+    clock["t"] += quiet_s
+    if replaced:
+        await handlers["start_brew"](MagicMock(data={}))
+    else:
+        with pytest.raises(HomeAssistantError):
+            await handlers["start_brew"](MagicMock(data={}))
+    assert len(entry.tasks) == (2 if replaced else 1)
+    entry.tasks[-1].cancel()
+
+
+async def test_a_cup_already_made_is_counted_when_the_next_brew_starts(machine):
+    clock, hass, entry, handlers, hear = await _brewing()
+    await hear({"cmd": 40511})
+    await hear({"cmd": 8023, "activity": 36})
+    clock["t"] += 25
+    ended = entry.runtime_data.preparer.async_brew_ended = AsyncMock()
+    await handlers["start_brew"](MagicMock(data={}))
+    fired = [c.args[0] for c in hass.bus.async_fire.call_args_list]
+    assert "xbloom_brew_completed" in fired and "xbloom_brew_stopped" not in fired
+    ended.assert_not_called()   # the picks are the new brew's
+    assert len(entry.tasks) == 2
+    entry.tasks[-1].cancel()
