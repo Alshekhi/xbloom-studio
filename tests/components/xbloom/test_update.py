@@ -159,7 +159,7 @@ async def test_update_populates_from_cloud() -> None:
     await entity.async_update()
     assert entity.latest_version == "1.3.0"
     assert entity.release_summary == "Fixes grinding"
-    assert entity.release_url == "https://example.invalid/fw.bin"
+    assert "release_url" not in type(entity).__dict__, "a file to download, not a page to read"
 
 
 @pytest.mark.asyncio

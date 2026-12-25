@@ -52,7 +52,6 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
         self._latest: str | None = None
         self._version_id = None
         self._release_summary: str | None = None
-        self._release_url: str | None = None
         self._was_logged_in = False
 
     @property
@@ -85,10 +84,6 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
     @property
     def release_summary(self) -> str | None:
         return self._release_summary
-
-    @property
-    def release_url(self) -> str | None:
-        return self._release_url
 
     async def async_added_to_hass(self) -> None:
         """Restore the last-seen installed version and subscribe to BLE events."""
@@ -163,7 +158,10 @@ class XBloomFirmwareUpdate(UpdateEntity, RestoreEntity):
         if info is None:
             self._latest = None
             return
+        if info["version"] != self._latest:
+            # Logged, not shown: the link is the firmware file, not a page to read.
+            _LOGGER.debug("xbloom firmware: %s offered, download %s",
+                          info["version"], info.get("download_url"))
         self._latest = info["version"]
         self._version_id = info.get("version_id")
         self._release_summary = info.get("notes_en") or info.get("notes_zh")
-        self._release_url = info.get("download_url")
