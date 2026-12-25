@@ -24,10 +24,36 @@ class _Session:
 
     def __init__(self, refuse: dict[str, str] | None = None):
         self.is_running = True
+        self.is_ready = True
         self.sent: list[str] = []
         self.refuse = refuse or {}
         self.stopped = False
         self.silent_link_s = None
+        self.settled = asyncio.Event()
+
+    def opening(self):
+        """Turned on, but not connected yet."""
+        self.is_ready = False
+        return self
+
+    def becomes_ready(self):
+        self.is_ready = True
+        self.settled.set()
+
+    def fails(self):
+        self.is_running = False
+        self.settled.set()
+
+    async def send_live(self, frame):
+        if not self.is_ready:
+            return False
+        self.sent.append("live")
+        return True
+
+    async def wait_ready(self, timeout):
+        if not self.is_ready:
+            await asyncio.wait_for(self.settled.wait(), timeout)
+        return self.is_ready
 
     def watch_for_silence(self, seconds):
         self.silent_link_s = seconds
@@ -352,39 +378,98 @@ async def test_a_preparation_is_used_once():
 async def test_a_preparation_waits_for_the_session_it_turned_on_to_be_ready():
     # The session takes the link before it subscribes to the machine's
     # replies and sends its handshake; a recipe sent in between races both.
-    session = _PreparingSession()
-    hass, entry, _handlers = await _handlers_with(None, hass=_make_hass())
-    listeners: dict = {}
-
-    def _listen(event_type, callback):
-        listeners.setdefault(event_type, []).append(callback)
-        return lambda: listeners[event_type].remove(callback)
-
-    hass.bus.async_listen = _listen
-    order: list[str] = []
+    session = _PreparingSession().opening()
+    _hass, entry, _handlers = await _handlers_with(None, hass=_make_hass())
 
     async def _hold_link():
         entry.runtime_data.live_session_listener = session
-        order.append("connect on")
 
     entry.runtime_data.preparer.async_hold_link = _hold_link
-    real_prepare = session.send_prepare
-
-    async def _prepare(recipe):
-        order.append("prepare")
-        await real_prepare(recipe)
-
-    session.send_prepare = _prepare
     with _machine_in_range():
         task = asyncio.ensure_future(entry.runtime_data.preparer._prepare({"dose": 15}))
         for _ in range(10):
             await asyncio.sleep(0)
-        assert order == ["connect on"], "nothing is sent before the session is ready"
-        for callback in list(listeners.get("xbloom_connect_ready", [])):
-            callback(MagicMock())
+        assert session.sent == [], "nothing is sent before the session is ready"
+        session.becomes_ready()
         await asyncio.wait_for(task, timeout=2)
-    assert order == ["connect on", "prepare"]
-    assert listeners["xbloom_connect_ready"] == [], "listener left behind"
+    assert session.sent == ["prepare"]
+
+
+async def test_picks_changed_while_connect_is_opening_wait_for_it_too():
+    # The first pick turned Connect on; the next one, half a second later,
+    # took it for ready and failed, and nothing prepared the recipe again.
+    session = _PreparingSession().opening()
+    _hass, entry, _handlers = await _handlers_with(session, hass=_make_hass())
+    prepare = entry.runtime_data.preparer._prepare
+    with _machine_in_range():
+        first = asyncio.ensure_future(prepare({"dose": 15}))
+        await asyncio.sleep(0)
+        first.cancel()
+        second = asyncio.ensure_future(prepare({"dose": 16}))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert session.sent == [] and not second.done()
+        session.becomes_ready()
+        await asyncio.wait_for(second, timeout=2)
+    assert session.sent == ["prepare"]
+
+
+async def test_a_session_that_fails_to_open_ends_the_preparation():
+    session = _PreparingSession().opening()
+    _hass, entry, _handlers = await _handlers_with(session, hass=_make_hass())
+    with _machine_in_range():
+        task = asyncio.ensure_future(entry.runtime_data.preparer._prepare({"dose": 15}))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        session.fails()
+        with pytest.raises(HomeAssistantError) as err:
+            await asyncio.wait_for(task, timeout=2)
+    assert err.value.translation_key == "machine_unreachable"
+    assert err.value.not_prepared["reason"] == "machine_not_found"
+    assert session.sent == []
+
+
+@pytest.mark.parametrize(("service", "data", "first"), [
+    ("grind", {"size": 50, "speed": 100, "seconds": 0}, "grind_enter"),
+    ("brew_standalone", {}, "brew_standalone"),
+    ("stop_brew", {}, "stop_brew"),
+    ("brew_pause", {}, "live"),
+    ("tare", {}, "live"),
+])
+async def test_a_command_while_connect_is_opening_waits_for_it(service, data, first):
+    session = _Session().opening()
+    _hass, _entry, handlers = await _handlers_with(session)
+    with _machine_in_range():
+        task = asyncio.ensure_future(handlers[service](MagicMock(data=data)))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert session.sent == [] and not task.done()
+        session.becomes_ready()
+        await asyncio.wait_for(task, timeout=5)
+    assert session.sent[0] == first
+    assert _NoSecondLink.opened == []
+
+
+async def test_connect_turned_on_as_a_brew_starts_is_waited_for():
+    # The start found no session; one was opening by the time the brew ran.
+    session = _PreparingSession().opening()
+    hass, entry, handlers = await _handlers_with(None, hass=_make_hass())
+    frames, capture = _frames_through_the_session()
+    with capture, _machine_in_range():
+        await handlers["start_brew"](MagicMock(data={"dose": 15}))
+        entry.runtime_data.live_session_listener = session
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert session.sent == [] and not entry.tasks[0].done()
+        session.becomes_ready()
+        for _ in range(10):
+            await asyncio.sleep(0)
+        for frame in frames:
+            await frame({"cmd": 40512})
+        await asyncio.wait_for(entry.tasks[0], 2)
+    assert session.sent == ["brew"]
+    assert _NoSecondLink.opened == []
+    assert _fired(hass, "xbloom_brew_failed") == []
 
 
 async def test_what_the_machine_already_holds_is_not_sent_again():

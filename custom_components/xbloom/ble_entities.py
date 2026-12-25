@@ -53,6 +53,10 @@ from xbloom.ble import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long a command waits for a Connect session that is opening to be ready:
+# connected, subscribed to the machine's replies, handshake sent.
+SESSION_READY_TIMEOUT_S = 15.0
+
 
 # Signal names. Per-entry so multiple machines (rare) don't cross-talk.
 def signal_event(entry_id: str) -> str:
@@ -131,6 +135,19 @@ def held_session(entry):
     if listener is None or not getattr(listener, "is_running", False):
         return None
     return listener
+
+
+async def ready_session(entry):
+    """`held_session`, waiting first while it is still opening.
+
+    Connect counts as on, and the link as taken, seconds before a command can
+    go over it.
+    """
+    session = held_session(entry)
+    if session is None or session.is_ready:
+        return session
+    await session.wait_ready(SESSION_READY_TIMEOUT_S)
+    return held_session(entry)
 
 
 class FirstPourFromWater:

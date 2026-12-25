@@ -159,10 +159,6 @@ PLATFORMS = [
 # treated as a duplicate (e.g. a voice-agent HTTP retry) and ignored. A call
 # after the window preempts the earlier session instead — see handle_start_brew.
 
-# How long a preparation waits for a Connect session it turned on to be ready:
-# connected, subscribed to the machine's replies, handshake sent.
-SESSION_READY_TIMEOUT_S = 15.0
-
 # A brew stopped before pouring used its coffee only once the grinder ran
 # this long: a full dose took 26-40 s to grind (2026-09-26/28), an empty
 # hopper stops it after about 8 s, and a stop at the machine can come sooner.
@@ -1057,7 +1053,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         """
         from xbloom.ble import CommandRefused, CommandUnanswered
 
-        from .ble_entities import held_session
+        from .ble_entities import held_session, ready_session
 
         require_machine_control(entry)
         recipe, recipe_name, saved = await _brew_recipe(data, "xbloom.prepare_brew")
@@ -1072,32 +1068,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             error.not_prepared = {"reason": reason, "recipe_name": recipe_name}
             return error
 
-        session = held_session(entry)
-        if session is None:
-            # Wait for the session to say it is ready: it takes the link
-            # before it has subscribed to the machine's replies and sent its
-            # handshake, and a recipe sent in between races both.
-            ready = asyncio.Event()
-
-            @callback
-            def _ready(_event) -> None:
-                ready.set()
-
-            unsubscribe = hass.bus.async_listen("xbloom_connect_ready", _ready)
-            try:
-                await preparer.async_hold_link()
-                await asyncio.wait_for(ready.wait(), SESSION_READY_TIMEOUT_S)
-            except TimeoutError as err:
-                raise _not_prepared("machine_not_found", HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="machine_unreachable",
-                )) from err
-            finally:
-                unsubscribe()
-            session = held_session(entry)
-            if session is None:
-                raise _not_prepared("machine_not_found", HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="machine_unreachable",
-                ))
+        if held_session(entry) is None:
+            await preparer.async_hold_link()
+        # Also when an earlier pick turned Connect on and it is still opening.
+        session = await ready_session(entry)
+        if session is None or not session.is_ready:
+            raise _not_prepared("machine_not_found", HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="machine_unreachable",
+            ))
         # Already on the machine, over this connection: sending it again only
         # makes a start wait for a round trip the machine does not need.
         if brew_session["prepared"] == _prepared_key(session, recipe):
@@ -1141,7 +1119,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         brew_session["prepared"] = None
         entry.runtime_data.brew_grinds = None
         session = held_session(entry)
-        if session is not None:
+        # One still opening holds no recipe to take back.
+        if session is not None and session.is_ready:
             await session.send_confirmed("quit_recipe", packet_quit_recipe())
 
     def _brew_running() -> bool:
@@ -1286,7 +1265,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CommandUnanswered,
         )
 
-        from .ble_entities import SessionBrew, held_session
+        from .ble_entities import SessionBrew, ready_session
 
         _PAUSED_FRAMES = (NOTIFY_BREW_PAUSED, NOTIFY_BREWER_PAUSED, NOTIFY_GRINDER_PAUSED)
         # What only a brew sends; the scale's weight comes on every screen.
@@ -1325,6 +1304,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         # already running needs nothing sent, and re-preparing would be refused.
         if adopted is None:
             await preparer.async_settled()
+            await ready_session(entry)
         brew_session["water_refusal_reported"] = False
 
         # Carried by every event of this brew, so a consumer can tell them
@@ -1682,6 +1662,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             # must not deduct the same dose twice. So mint one per run.
             started_at = datetime.now(timezone.utc).isoformat()
             started = False
+            # Connect may have been turned on since the start was asked for.
+            # Waited for before anything is told the brew has begun.
+            session = await ready_session(entry)
 
             # The lifecycle signal arms the entities now — it is internal, and a
             # brew frame can arrive in the same instant the machine accepts the
@@ -1699,7 +1682,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             # takes one connection at a time, and closing the session to open
             # another cost a disconnect, a connect and a handshake before the
             # first step. Without a session the brew opens a link of its own.
-            session = held_session(entry)
             ble_device = None
             if session is None and adopted is not None:
                 # The session that heard the button is gone. A link of its own
@@ -2061,12 +2043,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         """
         from xbloom.ble import CommandRefused
 
-        from .ble_entities import held_session
+        from .ble_entities import ready_session
 
         if dead is not None:
             await preparer.async_close_link()
             await dead.stop()
-        session = held_session(entry)
+        session = await ready_session(entry)
         ble_device = None
         if session is None:
             ble_name = _resolve_ble_name(entry)
@@ -2274,7 +2256,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         """
         from xbloom.ble import CommandRefused
 
-        from .ble_entities import send_live_frame
+        from .ble_entities import ready_session, send_live_frame
+
+        if brew_session["client"] is None:
+            session = await ready_session(entry)
+            if session is not None and not session.is_ready:
+                # A link of its own would fight the one still opening.
+                raise _command_failed(TimeoutError("no answer"))
 
         # Machine control is checked where each service is registered
         # (`_machine`), so pause, which is always allowed, is not refused here.
@@ -2380,7 +2368,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CommandRefused, packets_grind,
         )
 
-        from .ble_entities import held_session
+        from .ble_entities import ready_session
 
         size = int(call.data.get("size", 63))
         speed = int(call.data.get("speed", 100))
@@ -2388,7 +2376,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         # While Connect holds the link the grind goes over it: a second link
         # would tear the session down and leave the dashboard on the grinder.
-        session = held_session(entry)
+        session = await ready_session(entry)
         ble_device = None
         if session is None:
             ble_name = _resolve_ble_name(entry)
@@ -2474,7 +2462,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             CommandRefused, build_brewer_standalone_frame,
         )
 
-        from .ble_entities import held_session
+        from .ble_entities import ready_session
 
         settings = {
             "flow_rate": "number.xbloom_studio_brew_flow_rate",
@@ -2512,7 +2500,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         # While Connect holds the link the pour goes over it: a second link
         # would tear the session down and leave the dashboard on the brewer.
-        session = held_session(entry)
+        session = await ready_session(entry)
         ble_device = None
         if session is None:
             ble_name = _resolve_ble_name(entry)
@@ -2589,7 +2577,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             SLOT_INDEX, CommandRefused, packet_slot_write,
         )
 
-        from .ble_entities import held_session
+        from .ble_entities import ready_session
 
         slot_letter = call.data["slot"].upper()
         slot_index = SLOT_INDEX[slot_letter]
@@ -2626,7 +2614,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
         # While Connect holds the link the write goes over it: a second link
         # would tear the session down.
-        session = held_session(entry)
+        session = await ready_session(entry)
         try:
             if session is not None:
                 await session.send_confirmed("write_slot", packet)

@@ -199,6 +199,8 @@ class BrewPreparer:
         self._lock = asyncio.Lock()
         # The preparation prepare_brew is waiting for.
         self._asked: asyncio.Task | None = None
+        # That preparation was called off, rather than replaced by a start.
+        self._called_off = False
         self._timer: CALLBACK_TYPE | None = None
         self._task: asyncio.Task | None = None
         self.ready = False
@@ -359,13 +361,15 @@ class BrewPreparer:
         machine has accepted it.
         """
         self._cancel_timer()
+        self._called_off = False
         self._asked = self._hass.async_create_task(self._async_send_asked())
         try:
             await self._asked
         except asyncio.CancelledError:
             if (caller := asyncio.current_task()) is not None and caller.cancelling():
                 raise
-            raise PrepareRefused("brewing") from None   # a start took its place
+            # Called off with its recipe unpicked, or a start took its place.
+            raise PrepareRefused("no_recipe" if self._called_off else "brewing") from None
 
     async def _async_send_asked(self) -> None:
         async with self._lock:
@@ -511,8 +515,10 @@ class BrewPreparer:
 
     async def _take_back(self) -> None:
         self._cancel_timer()
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
+        self._called_off = True
+        for task in (self._task, self._asked):
+            if task is not None and not task.done():
+                task.cancel()
         async with self._lock:
             if self._sent:
                 try:

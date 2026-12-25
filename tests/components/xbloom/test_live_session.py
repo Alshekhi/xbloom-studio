@@ -11,11 +11,13 @@ this directly testable; the dispatch half is driven through a fake hass bus.
 """
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 
 from custom_components.xbloom import live_session as ls
+from custom_components.xbloom.ble_entities import ready_session
 from custom_components.xbloom.live_session import (
     LiveSessionListener,
     _ScaleDebouncer,
@@ -410,3 +412,92 @@ def test_a_session_opened_for_a_picked_recipe_says_so(phase: str, marked: bool) 
     listener.hass.config_entries.async_get_entry.return_value.runtime_data.preparer.owns_connect = True
     listener._fire_lifecycle(phase, {})
     assert _fired(listener) == [(f"xbloom_connect_{phase}", {"for_recipe": True} if marked else {})]
+
+
+# --------------------------------------------------------------------------- #
+# Ready — running starts seconds before a command can go over the session     #
+# --------------------------------------------------------------------------- #
+async def _opening_listener():
+    """A real listener whose run is held open, as it is while connecting."""
+    listener = _listener()
+    listener._task_factory = None
+    released = asyncio.Event()
+    listener._run = released.wait
+    await listener.start()
+    return listener, released
+
+
+@pytest.mark.asyncio
+async def test_a_session_is_ready_only_once_it_says_so() -> None:
+    listener, released = await _opening_listener()
+    assert listener.is_running and not listener.is_ready
+    waiting = asyncio.ensure_future(listener.wait_ready(5))
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    listener._fire_lifecycle("connecting", {})
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    listener._fire_lifecycle("ready", {})
+    assert await asyncio.wait_for(waiting, 1) is True
+    assert listener.is_ready
+    listener._fire_lifecycle("failed", {"reason": "connection_lost"})
+    assert not listener.is_ready
+    released.set()
+    assert await asyncio.wait_for(listener.wait_ready(5), 1) is False
+
+
+@pytest.mark.asyncio
+async def test_waiting_ends_when_the_session_is_stopped_or_too_slow() -> None:
+    listener, released = await _opening_listener()
+    assert await listener.wait_ready(0.01) is False
+    entry = MagicMock()
+    entry.runtime_data.live_session_listener = listener
+    waiting = asyncio.ensure_future(ready_session(entry))
+    await asyncio.sleep(0)
+    # Stopping takes a while: the connect under way does not end at once, and
+    # a command must not be given a session that is going away.
+    stopping = asyncio.ensure_future(listener.stop())
+    await asyncio.sleep(0.01)
+    assert listener.is_running and not waiting.done()
+    released.set()
+    assert await asyncio.wait_for(waiting, 1) is None
+    await stopping
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_failed_is_waited_out_before_another_link() -> None:
+    listener, released = await _opening_listener()
+    entry = MagicMock()
+    entry.runtime_data.live_session_listener = listener
+    waiting = asyncio.ensure_future(ready_session(entry))
+    await asyncio.sleep(0)
+    listener._fire_lifecycle("failed", {"reason": "connection_lost"})
+    await asyncio.sleep(0.01)
+    assert not waiting.done(), "it is still letting go of the link"
+    released.set()
+    assert await asyncio.wait_for(waiting, 1) is None
+
+
+@pytest.mark.asyncio
+async def test_a_command_gets_the_session_once_it_is_ready() -> None:
+    listener, released = await _opening_listener()
+    entry = MagicMock()
+    entry.runtime_data.live_session_listener = listener
+    waiting = asyncio.ensure_future(ready_session(entry))
+    await asyncio.sleep(0)
+    listener._fire_lifecycle("ready", {})
+    assert await asyncio.wait_for(waiting, 1) is listener
+    released.set()
+
+
+@pytest.mark.asyncio
+async def test_a_session_started_again_is_not_ready_from_the_last_time() -> None:
+    listener, released = await _opening_listener()
+    listener._fire_lifecycle("ready", {})
+    released.set()
+    await listener.stop()
+    listener._run = asyncio.Event().wait
+    await listener.start()
+    assert not listener.is_ready
+    assert await listener.wait_ready(0.01) is False
+    listener._task.cancel()

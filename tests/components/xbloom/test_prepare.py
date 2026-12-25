@@ -665,3 +665,16 @@ async def test_new_picks_while_one_is_sent_are_still_being_prepared(rig_factory)
     rig.change(prep.DOSE, "18.0")
     await asyncio.sleep(0.01)
     assert rig.preparer.preparing
+
+
+@pytest.mark.parametrize("call_off", ["async_undo", "async_cancel"])
+async def test_calling_off_ends_a_preparation_prepare_brew_waits_for(rig_factory, call_off):
+    # Turning Connect off waited for it to finish: the recipe was sent after.
+    rig = rig_factory()
+    rig.preparer._prepare = lambda _data: asyncio.Event().wait()
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(getattr(rig.preparer, call_off)(), 1)
+    with pytest.raises(prep.PrepareRefused) as err:
+        await asked
+    assert err.value.reason == "no_recipe"
