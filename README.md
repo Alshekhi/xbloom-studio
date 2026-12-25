@@ -9,7 +9,7 @@ Two ideas drove it, equally:
 
 An **optional** xBloom account adds cloud recipe sync and a firmware-update check on top. Everything else works without it.
 
-> ⚠️ **Not affiliated with xBloom.** This is an independent, community project. It is **not affiliated with, authorized, or endorsed by xBloom**. It communicates with the machine over its local BLE protocol, worked out for interoperability, which may change with firmware updates. Use at your own risk.
+> ⚠️ **Not affiliated with xBloom.** This is an independent, community project. It is **not affiliated with, authorized, or endorsed by xBloom**. It communicates with the machine over its local BLE protocol, worked out for interoperability. Use at your own risk.
 
 ## Features
 
@@ -109,7 +109,7 @@ without Coffee Lab, press **Refresh Recipes** on the Brew tab or the xBloom tab.
 
 ## Disclaimer
 
-This is an independent, community project. It is **not affiliated with, authorized, or endorsed by xBloom**. "xBloom" is used only to say which machine this talks to. It communicates with the machine over its local BLE protocol, worked out for interoperability, which may change at any time with a firmware update and break this integration without warning.
+This is an independent, community project. It is **not affiliated with, authorized, or endorsed by xBloom**. "xBloom" is used only to say which machine this talks to. It communicates with the machine over its local BLE protocol, worked out for interoperability.
 
 The software is provided **as is, without warranty of any kind**, express or implied. You use it at your own risk, and the authors and contributors are not liable for any damage, loss, or injury resulting from its use.
 
