@@ -230,7 +230,7 @@ class LiveSessionListener(XBloomModeListener):
         # by the link dropping or the idle timer. A brew over this session
         # then lets go of the machine instead of reconnecting to it.
         self.stopped_on_purpose = False
-        # Connected, subscribed to the machine's replies, handshake sent: only
+        # Connected, subscribed to the machine's replies, handshake answered: only
         # then can a command go over the session. It runs from the moment it
         # starts connecting, seconds earlier.
         self._ready = False

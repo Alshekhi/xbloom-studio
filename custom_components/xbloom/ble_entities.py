@@ -54,8 +54,10 @@ from xbloom.ble import (
 _LOGGER = logging.getLogger(__name__)
 
 # How long a command waits for a Connect session that is opening to be ready:
-# connected, subscribed to the machine's replies, handshake sent.
-SESSION_READY_TIMEOUT_S = 15.0
+# connected, subscribed to the machine's replies, handshake answered. Opening
+# that fails ends the wait at once; one that works has taken 12 s to connect
+# through a proxy, and the handshake can take 9 s more.
+SESSION_READY_TIMEOUT_S = 30.0
 
 
 # Signal names. Per-entry so multiple machines (rare) don't cross-talk.
