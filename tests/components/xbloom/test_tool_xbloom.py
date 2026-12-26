@@ -214,11 +214,18 @@ async def test_start_brew_ignores_another_brew_s_events():
     assert facts["outcome"] == "pending" and facts["run_id"] == "mine"
 
 
-async def test_start_brew_without_an_answer_is_pending_not_started():
-    hass = FakeHass(responses={"start_brew": {"run_id": "r1"}})
+@pytest.mark.parametrize("outcome", ["pending", "cancelled"])
+async def test_a_start_without_confirmation_reports_no_applied_overrides(outcome):
+    hass = FakeHass(
+        responses={"start_brew": {"run_id": "r1"}},
+        on_call=lambda h, svc: outcome == "cancelled" and svc == "start_brew" and h.fire(
+            "xbloom_brew_stopped", {"run_id": "r1"}
+        ),
+    )
     with patch.object(tool_xbloom, "BREW_CONFIRM_TIMEOUT_S", 0.01):
-        facts = await ACTIONS["start_brew"].run(_machine(hass), {})
-    assert facts["outcome"] == "pending"
+        facts = await ACTIONS["start_brew"].run(_machine(hass), {"dose": 3})
+    assert facts["outcome"] == outcome
+    assert "overrides_this_brew_only" not in facts
 
 
 @pytest.mark.parametrize("reason, key", [

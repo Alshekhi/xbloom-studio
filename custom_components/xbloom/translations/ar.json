@@ -1185,6 +1185,9 @@
     "recipe_required": {
       "message": "حدد اسم الوصفة أو معرفها."
     },
+    "recipe_not_saved": {
+      "message": "تعذر حفظ الوصفة: {reason}"
+    },
     "recipe_not_prepared": {
       "message": "تعذّر إرسال الوصفة إلى xBloom ‏({reason})."
     },

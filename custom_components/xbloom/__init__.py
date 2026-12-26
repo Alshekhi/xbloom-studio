@@ -1094,8 +1094,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if brew_session["prepared"] == _prepared_key(session, recipe):
             _LOGGER.info("xbloom.prepare_brew: '%s' is already prepared", recipe_name)
             return None
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         try:
             await session.send_prepare(recipe)
         except CommandRefused as err:
@@ -1125,14 +1124,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             ),
         }
 
+    def _forget_prepared() -> None:
+        brew_session["prepared"] = None
+        brew_session["prepared_brew"] = None
+        entry.runtime_data.brew_grinds = None
+
     async def _send_quit() -> None:
         """Drop a recipe that was sent but not started (the app's 8017)."""
         from xbloom.ble import packet_quit_recipe
 
         from .ble_entities import held_session
 
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         session = held_session(entry)
         # One still opening holds no recipe to take back.
         if session is not None and session.is_ready:
@@ -1974,6 +1977,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     # is followed, so it would go unannounced, unrecorded, and out of reach of
     # Pause and Cancel.
     from .ble_entities import (
+        ACTIVITY_HOME_STATES,
         ACTIVITY_RECIPE_READY,
         ACTIVITY_WATER_SHORTAGE,
         CMD_RECIPE_BREW_START,
@@ -2002,6 +2006,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if (decoded.get("activity") == ACTIVITY_WATER_SHORTAGE
                     and before == ACTIVITY_RECIPE_READY and not _brew_running()):
                 _refused_for_water()
+            elif (machine_screen["activity"] in ACTIVITY_HOME_STATES
+                  and brew_session["prepared"] is not None and not _brew_running()):
+                _forget_prepared()
+                preparer.async_preparation_lost()
             return
         if cmd != CMD_RECIPE_BREW_START or _brew_running() or machine_screen["module"]:
             return
@@ -3385,8 +3393,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
     @callback
     def _link_lost(_event) -> None:
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         preparer.async_link_lost()
 
     for phase in ("stopped", "auto_stopped", "failed"):

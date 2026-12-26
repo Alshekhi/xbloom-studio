@@ -1185,6 +1185,9 @@
     "recipe_required": {
       "message": "Name the recipe, or give its id."
     },
+    "recipe_not_saved": {
+      "message": "The recipe could not be saved: {reason}"
+    },
     "recipe_not_prepared": {
       "message": "The recipe could not be sent to the xBloom ({reason})."
     },

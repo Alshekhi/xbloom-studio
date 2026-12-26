@@ -43,9 +43,11 @@ async def _start(recipe, data, brew=None):
     return hass, brew.await_args.args[0]
 
 
-async def test_a_tea_brews_as_saved_whatever_coffee_overrides_ask():
-    _, sent = await _start(_tea(), {"use_preground": False, "dose": 15, "ratio": 16})
-    assert sent == _tea()
+@pytest.mark.parametrize("preground", [True, False])
+async def test_a_tea_brews_as_saved_whatever_coffee_overrides_ask(preground):
+    tea = _tea(grinder_size_enabled=1 if preground else 2)
+    _, sent = await _start(tea, {"use_preground": preground, "dose": 15, "ratio": 16, "grind_size": 40})
+    assert sent == tea
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -184,15 +186,13 @@ async def test_a_tea_copy_needs_no_coffee_sliders():
         prep.RECIPE: MagicMock(state="Black tea", attributes=_tea()),
         "text.xbloom_studio_new_recipe_name": MagicMock(state="Copy"),
     }.get
-    button.hass.services.async_call = AsyncMock()
+    button.hass.services.async_call = AsyncMock(return_value={"ok": True})
     await button.async_press()
     assert button.hass.services.async_call.await_args.kwargs == {"blocking": True, "return_response": True}
     assert button.hass.services.async_call.await_args.args[1:] == (
         "save_scaled_recipe", {"new_name": "Copy", "dose": 5, "ratio": 34, "grind_size": 50},
     )
-
-
-async def test_pre_ground_does_not_change_a_tea():
-    tea = _tea(grinder_size_enabled=1)
-    _, sent = await _start(tea, {"use_preground": True})
-    assert sent == tea
+    button.hass.services.async_call.return_value = {"ok": False, "error": "Save failed"}
+    with pytest.raises(HomeAssistantError) as failed:
+        await button.async_press()
+    assert failed.value.translation_key == "recipe_not_saved"

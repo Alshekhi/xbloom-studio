@@ -437,6 +437,11 @@ class BrewPreparer:
         """The session ended: what it held is no longer known to be there."""
         self._cancel_idle_release()
         self.owns_connect = False
+        self.async_preparation_lost()
+
+    @callback
+    def async_preparation_lost(self) -> None:
+        """The machine no longer holds the recipe, even if Connect is still on."""
         self._sent = False
         self._sent_info = None
         self._set_ready(False, None)
@@ -453,9 +458,7 @@ class BrewPreparer:
         no recipe is picked. A finished tea keeps the bag and Taste for the
         next coffee and lets Connect go at once.
         """
-        self._sent = False
-        self._sent_info = None
-        self._set_ready(False, None)
+        self.async_preparation_lost()
         await self._clear_picks(bag=used_coffee)
         if used_coffee:
             reset_taste(self._hass, self._entry)
@@ -527,9 +530,7 @@ class BrewPreparer:
                     await self._send_quit()
                 except Exception as err:  # noqa: BLE001 — unpicking goes ahead regardless
                     _LOGGER.warning("xbloom: the prepared recipe was not taken back: %s", err)
-            self._sent = False
-            self._sent_info = None
-            self._set_ready(False, None)
+            self.async_preparation_lost()
 
     async def _clear_picks(self, bag: bool = True) -> None:
         self._cancel_timer()

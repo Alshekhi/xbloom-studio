@@ -70,6 +70,8 @@ async def test_the_button_on_a_prepared_recipe_is_followed_without_sending_anyth
         _hear(followers, RECIPE_SCREEN, BUTTON)
         await _settle()
         assert [e["recipe_name"] for e in _fired(hass, "xbloom_brew_started")] == ["Test Recipe One"]
+        _hear(followers, {"cmd": 8023, "activity": 1})
+        assert entry.runtime_data.brew_grinds is True
         for frame in frames:
             await frame({"cmd": 40512})
         await asyncio.gather(*tasks)
@@ -149,47 +151,45 @@ LOW = {"cmd": 40522, "water_enough": 0}
 WATER_SCREEN = {"cmd": 8023, "activity": 12}
 
 
-async def test_a_prepared_recipe_refused_at_the_button_is_a_failed_start():
+@pytest.mark.parametrize("tea", [False, True])
+async def test_a_prepared_recipe_refused_at_the_button_is_a_failed_start(tea):
     # Home Assistant sent nothing for this start, so no refusal reaches it: the
     # machine answers the button with the low-water switch and its water screen.
-    hass, entry, _handlers, _session, followers, tasks = await _rig()
-    with _machine_in_range():
-        await entry.runtime_data.preparer._prepare({"dose": 15})
+    recipe = {"cup_type": 4, "dose_g": 5} if tea else {}
+    with patch.dict(contract._RECIPE, recipe), _machine_in_range():
+        hass, entry, _handlers, _session, followers, tasks = await _rig()
+        await entry.runtime_data.preparer._prepare({} if tea else {"dose": 15})
+        assert entry.runtime_data.brew_grinds is (not tea)
         _hear(followers, RECIPE_SCREEN, LOW, WATER_SCREEN)
         await _settle()
-    failed = _fired(hass, "xbloom_brew_failed")
-    assert len(failed) == 1
-    assert failed[0]["reason"] == "no_water"
-    assert failed[0]["recipe_name"] == "Test Recipe One"
-    assert failed[0]["water_needed_ml"] > 0
+    [failed] = _fired(hass, "xbloom_brew_failed")
+    assert failed["reason"] == "no_water"
+    assert failed["recipe_name"] == "Test Recipe One"
+    assert failed["water_needed_ml"] > 0
+    assert failed.get("is_tea") is (True if tea else None)
     assert tasks == []
 
 
-async def test_a_prepared_tea_refused_at_the_button_says_it_is_a_tea():
-    with patch.dict(contract._RECIPE, cup_type=4, dose_g=5):
-        hass, entry, _handlers, _session, followers, _tasks = await _rig()
-        with _machine_in_range():
-            await entry.runtime_data.preparer._prepare({})
-            assert entry.runtime_data.brew_grinds is False
-            _hear(followers, RECIPE_SCREEN, LOW, WATER_SCREEN)
-            await _settle()
-    failed = _fired(hass, "xbloom_brew_failed")
-    assert [e.get("is_tea") for e in failed] == [True]
-
-
-@pytest.mark.parametrize("cancel", [True, False])
-async def test_a_cancelled_tea_or_a_new_connection_leaves_no_tea_on_a_slot_refusal(cancel):
+@pytest.mark.parametrize("end", ["cancel", "reconnect", 1, 65])
+async def test_a_cancelled_tea_or_a_new_connection_leaves_no_tea_on_a_slot_refusal(end):
     with patch.dict(contract._RECIPE, cup_type=4, dose_g=5), _machine_in_range():
         hass, entry, handlers, session, followers, _tasks = await _rig()
         await handlers["prepare_brew"](MagicMock(data={}))
         assert session.sent == ["prepare"]
-        if cancel:
+        if end == "cancel":
             await handlers["cancel_preparation"](MagicMock(data={}))
             assert session.sent == ["prepare", "quit_recipe"]
-        else:
+        elif end == "reconnect":
             entry.runtime_data.live_session_listener = _PreparingSession()
+        else:
+            assert entry.runtime_data.preparer.ready
+            _hear(followers, RECIPE_SCREEN, {"cmd": 8023, "activity": end})
+            assert not entry.runtime_data.preparer.ready
         _hear(followers, RECIPE_SCREEN, LOW, WATER_SCREEN)
-    assert _fired(hass, "xbloom_brew_failed") == [{"reason": "no_water", "recipe_name": None}]
+        assert _fired(hass, "xbloom_brew_failed") == [{"reason": "no_water", "recipe_name": None}]
+        if end in (1, 65):
+            await handlers["prepare_brew"](MagicMock(data={}))
+            assert session.sent == ["prepare", "prepare"]
 
 
 async def test_a_refusal_at_the_button_without_a_prepared_recipe_has_no_name():

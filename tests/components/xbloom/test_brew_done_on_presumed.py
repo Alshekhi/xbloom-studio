@@ -75,23 +75,14 @@ async def test_presumed_completion_fires_brew_done():
 
 
 @pytest.mark.asyncio
-async def test_brew_done_carries_the_recipe_name():
+@pytest.mark.parametrize("tea", [{}, {"is_tea": True}])
+async def test_brew_done_carries_the_recipe_name_and_kind(tea):
     async with _entity() as (ent, bus, _on_event, _on_lifecycle):
         bus["xbloom_brew_completed"](
-            MagicMock(data={"outcome": "presumed", "recipe_name": "Test Recipe One"})
+            MagicMock(data={"outcome": "presumed", "recipe_name": "Test Recipe One", **tea})
         )
-        payload = ent._trigger_event.call_args_list[-1].args[1]
-        assert payload["recipe_name"] == "Test Recipe One"
-        assert "is_tea" not in payload
-
-
-@pytest.mark.asyncio
-async def test_brew_done_says_when_it_was_a_tea():
-    async with _entity() as (ent, bus, _on_event, _on_lifecycle):
-        bus["xbloom_brew_completed"](
-            MagicMock(data={"outcome": "presumed", "recipe_name": "Sencha", "is_tea": True})
-        )
-        assert ent._trigger_event.call_args_list[-1].args[1]["is_tea"] is True
+        assert ent._trigger_event.call_args_list[-1].args == (
+            "brew_done", {"recipe_name": "Test Recipe One", "duration_s": None, **tea})
 
 
 @pytest.mark.asyncio

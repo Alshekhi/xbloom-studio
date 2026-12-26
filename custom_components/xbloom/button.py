@@ -10,6 +10,7 @@ import logging
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import Event, EventStateChangedData, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
@@ -649,6 +650,11 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
         temperature = picked_temperature(self.hass)
         if temperature is not None:
             data["temperature"] = temperature
-        await self.hass.services.async_call(
+        result = await self.hass.services.async_call(
             DOMAIN, "save_scaled_recipe", data, blocking=True, return_response=True,
         )
+        if not result["ok"]:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="recipe_not_saved",
+                translation_placeholders={"reason": result["error"]},
+            )

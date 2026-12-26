@@ -830,7 +830,7 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
     }
     if event is not None and event.data.get("is_tea"):
         overrides = {k: v for k, v in overrides.items() if k == "temperature"}
-    if overrides:
+    if overrides and facts["outcome"] == "started":
         facts["overrides_this_brew_only"] = overrides
     if bag is not None:
         facts["bag"] = _shown(bag.name)
