@@ -103,6 +103,7 @@ TEXT = {
         "v_leave": "Leave the recipe as it is",
         "v_confirm_make": "Change the saved recipe to these settings?",
         "v_versions": "Versions with this bag:", "k_grind": "grind {value}", "k_ratio": "1:{value}",
+        "k_temp": "temperature {value}", "RT": "RT", "BP": "BP",
         "k_dose": "{value} g", "verdict_again": "Keep it like this", "verdict_fine": "Close, needs a tweak",
         "verdict_not_again": "Doesn't suit this coffee",
         "h_summary": "Summary", "h_recent": "Brews in this period",
@@ -123,7 +124,7 @@ TEXT = {
         "b_answer": "Answer",
         "r_question": "**{recipe}** with {bag}{changes}.", "r_at": ", at ",
         "r_grind": "grind {value} instead of {saved}", "r_ratio": "ratio 1:{value} instead of 1:{saved}",
-        "r_dose": "{value} g instead of {saved} g",
+        "r_dose": "{value} g instead of {saved} g", "r_temp": "temperature {value} instead of {saved}",
         "h_for_bag": "A recipe for this bag", "s_use": "Use this recipe",
         "s_own": "Brewed {times} {basis}.",
         "s_hub": "From the community, shared by {by}. Using it adds it to your recipes.",
@@ -223,6 +224,7 @@ TEXT = {
         "v_leave": "أبقِ الوصفة كما هي",
         "v_confirm_make": "تغيير الوصفة المحفوظة إلى هذه الإعدادات؟",
         "v_versions": "النسخ مع هذا الكيس:", "k_grind": "درجة طحن {value}", "k_ratio": "1:{value}",
+        "k_temp": "حرارة {value}", "RT": "الغرفة", "BP": "الغليان",
         "k_dose": "{value} غ", "verdict_again": "أعتمدها كما هي", "verdict_fine": "قريبة، تحتاج تعديلًا",
         "verdict_not_again": "لا تناسب هذا البن",
         "h_summary": "الملخص", "h_recent": "تحضيرات هذه الفترة",
@@ -243,7 +245,7 @@ TEXT = {
         "b_answer": "الإجابة",
         "r_question": "**{recipe}** مع {bag}{changes}.", "r_at": "، ",
         "r_grind": "بدرجة طحن {value} بدل {saved}", "r_ratio": "بنسبة 1:{value} بدل 1:{saved}",
-        "r_dose": "بجرعة {value} غ بدل {saved} غ",
+        "r_dose": "بجرعة {value} غ بدل {saved} غ", "r_temp": "بحرارة {value} بدل {saved}",
         "h_for_bag": "وصفة لهذا الكيس", "s_use": "استخدم هذه الوصفة",
         "s_own": "حُضّرت {times} {basis}.",
         "s_hub": "من المجتمع، شاركها {by}. استخدامها يضيفها إلى وصفاتك.",
@@ -593,6 +595,7 @@ def brew_view(t: dict) -> dict:
             slider(f"number.{E}_brew_grind_size", visibility=[is_(f"switch.{E}_use_grinder", "on")]),
             slider(f"number.{E}_brew_ratio"),
             slider(f"number.{E}_brew_dose", visibility=present(f"number.{E}_brew_dose")),
+            slider(f"number.{E}_first_pour_temperature"),
             {"type": "markdown", "content": (
                 f"{{% set rdose = state_attr('select.{E}_recipe','dose_g') | float(0) %}}\n"
                 f"{{% set dose = states('number.{E}_brew_dose') | float(rdose) %}}\n"
@@ -615,12 +618,13 @@ def brew_view(t: dict) -> dict:
                 "{% set ns = namespace(orig=0) %}\n"
                 "{% for p in pours %}{% set ns.orig = ns.orig + (p.volume_ml | float(0)) %}{% endfor %}\n"
                 "{% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}\n"
+                f"{{% set temps = state_attr('number.{E}_first_pour_temperature','pour_temperatures_c') or [] %}}\n"
                 f"{{% set tu = states('select.{E}_temperature_unit') %}}\n"
                 f"{{% set wu = states('select.{E}_weight_unit') %}}\n"
                 f"{{% if pours %}}| {t['pour']} | {t['water']} | {t['temp']} |\n|:--:|:--:|:--:|\n"
                 "{% for p in pours %}| {{ loop.index }} | {% set v = (p.volume_ml | float(0)) * factor %}"
                 "{% if wu == 'oz' %}{{ (v * 0.033814) | round(2) }} oz{% else %}{{ v | round(0) | int }} " + t["ml"] + "{% endif %} | "
-                "{% set c = p.temperature_c | float(0) %}{% if tu == 'f' %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F"
+                "{% set c = temps[loop.index0] | default(p.temperature_c, true) | float(0) %}{% if tu == 'f' %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F"
                 "{% else %}{{ c | round(0) | int }}°C{% endif %} |\n"
                 f"{{% endfor %}}{{% else %}}_{t['pick_recipe']}_{{% endif %}}"
             )},
@@ -1194,7 +1198,9 @@ def xbloom_view(t: dict) -> dict:
         # Only while there is an update to act on: "Up-to-date" with two
         # disabled buttons is nothing to do.
         section(t["h_updates"], [
-            tile(update, features=[{"type": "update-actions"}], visibility=[is_(update, "on")])
+            # The machine's firmware is only told of: the xBloom app installs it.
+            tile(update, visibility=[is_(update, "on")],
+                 **({"features": [{"type": "update-actions"}]} if update.endswith("_update") else {}))
             for update in updates
         ], [{"condition": "or", "conditions": [is_(update, "on") for update in updates]}]),
         section(t["h_events"], [
@@ -1340,16 +1346,26 @@ def _num(expr: str) -> str:
     return "{{ (" + expr + " | float) | round(1) | string | replace('.0', '') }}"
 
 
+def _temp(t: dict, expr: str) -> str:
+    """A temperature as sent, as an expression: 20 and 98 are the machine's RT and BP."""
+    number = f"(({expr} | float) | round(1) | string | replace('.0', ''))"
+    return f"{{'20': '{t['RT']}', '98': '{t['BP']}'}}.get({number}, {number})"
+
+
 def version_words(t: dict, var: str) -> str:
     """One version in a few words: "grind 52, 1:15", only what it has.
 
-    A version is its grind and ratio; the dose is how much was made.
+    A version is its grind, ratio and first pour's temperature; the dose is
+    how much was made.
     """
     parts = []
     for key, text in (("grind", "k_grind"), ("ratio", "k_ratio")):
         before, after = t[text].split("{value}")
         number = f"(({var}.{key} | float) | round(1) | string | replace('.0', ''))"
         parts.append(f"(('{before}' ~ {number} ~ '{after}') if {var}.{key} is not none else '')")
+    before, after = t["k_temp"].split("{value}")
+    parts.append(f"(('{before}' ~ {_temp(t, var + '.temperature')} ~ '{after}') "
+                 f"if {var}.temperature | default(none) is not none else '')")
     return "{{ [" + ", ".join(parts) + "] | select | join(' · ') }}"
 
 
@@ -1358,6 +1374,7 @@ def keep_card(t: dict) -> str:
     change = (
         "{% if c.setting == 'grind' %}" + t["k_grind"]
         + "{% elif c.setting == 'ratio' %}" + t["k_ratio"]
+        + "{% elif c.setting == 'temperature' %}" + t["k_temp"].replace("{value}", "{{ " + _temp(t, "c.value") + " }}")
         + "{% else %}" + t["k_dose"] + "{% endif %}"
     ).replace("{value}", _num("c.value"))
     changes = (
@@ -1391,6 +1408,8 @@ def rating_card(t: dict) -> str:
     change = (
         "{% if c.setting == 'grind' %}" + t["r_grind"]
         + "{% elif c.setting == 'ratio' %}" + t["r_ratio"]
+        + "{% elif c.setting == 'temperature' %}" + t["r_temp"].replace(
+            "{value}", "{{ " + _temp(t, "c.value") + " }}").replace("{saved}", "{{ " + _temp(t, "c.saved") + " }}")
         + "{% else %}" + t["r_dose"] + "{% endif %}"
     ).replace("{value}", num % "value").replace("{saved}", num % "saved")
     changes = (

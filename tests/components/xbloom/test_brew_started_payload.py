@@ -12,7 +12,8 @@ def test_the_payload_keeps_its_keys_and_adds_the_brews_settings():
     assert {"recipe_name", "total_pours", "recipe_water_ml", "pours", "run_id", "bean_id"} <= set(payload)
     assert payload["recipe_water_ml"] == 255
     assert payload["settings"] == {"grind": 50.0, "water_ml": 255.0, "ratio": 15.0,
-                                   "temperature_c": 92.0, "flow_rate": 3.2, "dose_g": 17.0}
+                                   "temperature_c": 92.0, "first_pour_c": 92.0,
+                                   "flow_rate": 3.2, "dose_g": 17.0}
 
 
 def test_each_pour_says_what_it_pours():

@@ -110,6 +110,15 @@ prepare_brew:
           min: 1
           max: 80
           step: 1
+    temperature:
+      required: false
+      example: 90
+      selector:
+        number:
+          min: 20
+          max: 98
+          step: 1
+          unit_of_measurement: °C
     bean_id:
       required: false
       selector:
@@ -447,6 +456,10 @@ add_recipe:
       required: true
       selector:
         text:
+    replace:
+      default: true
+      selector:
+        boolean:
 
 update_recipe:
   fields:
@@ -495,6 +508,15 @@ save_scaled_recipe:
           min: 1
           max: 80
           step: 1
+    temperature:
+      required: false
+      example: 90
+      selector:
+        number:
+          min: 20
+          max: 98
+          step: 1
+          unit_of_measurement: °C
     recipe_name:
       required: false
       example: "Ethiopia Yirgacheffe"

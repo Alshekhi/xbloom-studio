@@ -31,7 +31,8 @@
     "abort": {
       "already_configured": "This xBloom machine is already set up.",
       "not_supported": "That Bluetooth device doesn't look like an xBloom machine.",
-      "reauth_successful": "Signed in again. Recipe sync has resumed."
+      "reauth_successful": "Signed in again. Recipe sync has resumed.",
+      "single_instance_allowed": "An xBloom machine is already set up. Only one can be used at a time."
     }
   },
   "options": {
@@ -53,7 +54,6 @@
           "brew_stories": "Brew stories",
           "add_callback_target": "Add a callback target",
           "remove_callback_target": "Remove a callback target",
-          "firmware_flashing": "Firmware flashing (advanced)",
           "done": "Done"
         }
       },
@@ -62,13 +62,6 @@
         "description": "A Connect session holds the Bluetooth link open so Home Assistant can stream live readings and drive spoken announcements. That link lives on your Home Assistant host, not your phone, so it won't let go on its own when you close the dashboard. To avoid keeping the machine from the xBloom app, a session ends automatically after this many seconds of silence. Lower hands the machine back sooner; higher keeps live sessions alive longer. Default is 300 seconds (5 minutes).",
         "data": {
           "idle_timeout_s": "End the session after (seconds of silence)"
-        }
-      },
-      "firmware_flashing": {
-        "title": "Enable firmware flashing",
-        "description": "Off by default. When on, the Firmware entity gains an **Install** button that sends updates to the machine over Bluetooth. The transfer is verified byte-for-byte against a genuine xBloom update, but ⚠️ flashing firmware is inherently risky: if the Bluetooth link drops mid-update it can brick the machine, and this hasn't been tested on real hardware yet. Only turn it on if you accept that risk.",
-        "data": {
-          "enable": "Enable firmware flashing"
         }
       },
       "cloud_login": {
@@ -90,7 +83,7 @@
       },
       "cloud_logout": {
         "title": "Sign out of xBloom cloud",
-        "description": "Sign out of {email}? Your recipes go back to the local library (synced ones stay cached here). Firmware updates and cloud recipe editing won't be available until you sign in again.",
+        "description": "Sign out of {email}? Your recipes go back to the local library (synced ones stay cached here). Firmware update checks and cloud recipe editing won't be available until you sign in again.",
         "data": {
           "confirm": "Yes, sign out"
         }
@@ -430,7 +423,7 @@
       "bypass_temp_required": "Enter a bypass water temperature, or turn bypass water off.",
       "slot_write_failed": "Couldn't write to the machine slot. Make sure the machine is on and in range, then try again, or choose skip.",
       "dose_out_of_range_for_cup": "That dose is outside the cup's range. The Omni dripper takes 5–18 g, Other takes 5–25 g, xPod is fixed at 15 g, and Tea takes 1–5 g.",
-      "volume_out_of_range": "Each pour volume must be between 0 and 240 ml.",
+      "volume_out_of_range": "Each pour volume must be between 1 and 240 ml.",
       "tea_water_not_encodable": "The machine can't be sent exactly this much water for a tea. Change the total.",
       "credentials_required": "Enter both your email and password.",
       "cloud_login_failed": "Sign-in failed. Check your xBloom email and password, then try again.",
@@ -451,7 +444,9 @@
     },
     "abort": {
       "no_recipes": "No recipes saved yet.",
-      "no_bags": "There are no bags yet."
+      "no_bags": "There are no bags yet.",
+      "cloud_upload_interrupted": "The connection to xBloom was lost, so you are not signed in. No recipe was lost: sign in again to upload the rest.",
+      "cloud_upload_refused": "You are signed in. xBloom did not accept these recipes, so they were archived here: {recipes}"
     }
   },
   "entity": {
@@ -884,6 +879,9 @@
       "brew_dose": {
         "name": "Brew Dose"
       },
+      "first_pour_temperature": {
+        "name": "First Pour Temperature"
+      },
       "coffee_lab_coffee_stock_level": {
         "name": "Coffee stock level"
       },
@@ -1064,6 +1062,9 @@
     "refused_no_water": {
       "message": "The xBloom refused the command: it needs water. Add water and try again."
     },
+    "refused_command_error": {
+      "message": "The xBloom answered the command with an error."
+    },
     "refused_recipe_rejected": {
       "message": "The xBloom refused the settings it was sent. Check the water amount and pour settings."
     },
@@ -1117,6 +1118,12 @@
     },
     "history_unavailable": {
       "message": "Brew history needs the Recorder integration."
+    },
+    "pour_refused": {
+      "message": "The xBloom can't pour with these settings: {error}"
+    },
+    "setting_missing": {
+      "message": "{entity} has no value. Set it, then try again."
     },
     "entity_missing": {
       "message": "An xBloom entity is missing ({entity}). Reload the integration."
@@ -1199,9 +1206,6 @@
     "version_none": {
       "message": "There is no version waiting to be kept."
     },
-    "firmware_flashing_off": {
-      "message": "Firmware flashing is turned off. Turn it on in the integration's Configure menu first."
-    },
     "brewer_invalid": {
       "message": "A brewer's name can't contain a comma or be longer than 100 characters."
     },
@@ -1240,6 +1244,18 @@
     },
     "todays_cup_none": {
       "message": "There is no cup on offer today."
+    },
+    "brew_just_started": {
+      "message": "A brew was started a moment ago, so this start was ignored."
+    },
+    "share_link_unreadable": {
+      "message": "The recipe's share link could not be read. Check the link, or try again later."
+    },
+    "rate_brew_which": {
+      "message": "Several cups are waiting for an answer: {brews}. Give the brew_id of the one meant: {ids}."
+    },
+    "brew_under_way": {
+      "message": "A brew is under way. Cancel it before starting another."
     }
   },
   "services": {
@@ -1575,6 +1591,10 @@
           "name": "Grind size override",
           "description": "One-off grind size for this brew only (1–80, lower is finer). Leave blank to use the recipe's own grind size."
         },
+        "temperature": {
+          "name": "Temperature override (°C)",
+          "description": "One-off water temperature for this brew only: the first pour lands on it and the other pours move by the same amount. 40–95, or 20 for RT and 98 for BP. Leave blank to use the recipe's own temperatures."
+        },
         "bean_id": {
           "name": "Bag",
           "description": "Coffee Lab only: the id of the bag this brew's coffee comes from. Leave blank to use the selected bag."
@@ -1866,11 +1886,15 @@
     },
     "add_recipe": {
       "name": "Add Recipe",
-      "description": "Add a new recipe to the local library, replacing any existing recipe with the same name. Pass the full recipe as a JSON string. The recipe is validated before it's stored, using the same rules as the Configure flow (dose range per cup type, ratio 1:5–1:25 in 0.5 steps, grind 1–80, RPM 60–120 in steps of 10, per-pour temperature/flow/pattern, and pour volumes summing to dose × ratio). If validation fails, nothing is written and the response has ok set to false, a summary in error, and the reason for each field in errors.",
+      "description": "Add a new recipe to the local library, replacing any existing recipe with the same name unless told not to. Pass the full recipe as a JSON string. The recipe is validated before it's stored, using the same rules as the Configure flow (dose range per cup type, ratio 1:5–1:25 in 0.5 steps, grind 1–80, RPM 60–120 in steps of 10, per-pour temperature/flow/pattern, and pour volumes summing to dose × ratio). If validation fails, nothing is written and the response has ok set to false, a summary in error, and the reason for each field in errors.",
       "fields": {
         "recipe_json": {
           "name": "Recipe JSON",
           "description": "The full recipe object as a JSON string."
+        },
+        "replace": {
+          "name": "Replace",
+          "description": "Whether a recipe of the same name is replaced. Off, the new one gets a number."
         }
       }
     },
@@ -1913,6 +1937,10 @@
         "grind_size": {
           "name": "Grind size",
           "description": "Grind size for the new recipe (1–80, lower is finer)."
+        },
+        "temperature": {
+          "name": "Temperature (°C)",
+          "description": "Temperature of the new recipe's first pour; the other pours move by the same amount. 40–95, or 20 for RT and 98 for BP. Leave blank to keep the source recipe's temperatures."
         },
         "recipe_name": {
           "name": "Source recipe name",
@@ -1962,7 +1990,7 @@
       "fields": {
         "brew_id": {
           "name": "Brew id",
-          "description": "The brew, or any cup of its question. The oldest question due when left out."
+          "description": "The brew, or any cup of its question. Needed when several brews are waiting for an answer."
         },
         "verdict": {
           "name": "Verdict",

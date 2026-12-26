@@ -206,6 +206,7 @@ variables:
       'machine_not_found': ('the machine could not be found', 'تعذر العثور على الجهاز'),
       'bluetooth_error': ('the Bluetooth connection failed', 'فشل الاتصال عبر البلوتوث'),
       'recipe_not_found': ('the recipe could not be found', 'تعذر العثور على الوصفة'),
+      'share_link_unreadable': ('the recipe link could not be read', 'تعذرت قراءة رابط الوصفة'),
       'not_configured': ('no machine is set up', 'لا يوجد جهاز مُعد'),
       'machine_busy': ('the machine is busy', 'الآلة مشغولة'),
       'not_ready': ('the machine is not ready after a power cut — put it back on its standby screen',
@@ -215,6 +216,7 @@ variables:
       'not_on_home_screen': ('the machine is not on its standby screen', 'الآلة ليست على شاشة الانتظار'),
       'no_water': ('not enough water', 'الماء لا يكفي'),
       'recipe_rejected': ('the machine did not accept the recipe', 'لم تقبل الآلة الوصفة'),
+      'command_error': ('the machine answered with an error', 'ردت الآلة بخطأ'),
       'no_reply': ('the machine did not answer', 'لم يرد الجهاز'),
     } -%}
     {%- set reason = trigger.event.data.get('reason', '') if trigger.id == 'failed' else '' -%}
@@ -358,6 +360,10 @@ variables:
       {%- else -%}
         {%- if announce_recipe and recipe_name %}Cancelled {{ recipe_name }}{% else %}Brew cancelled{% endif -%}
       {%- endif -%}
+    {%- elif trigger.id == 'timeout' and trigger.event.data.get('reason') == 'connect_off' -%}
+      {%- if lang == 'ar' %}توقفت متابعة التحضير لأن الاتصال أُغلق{% else %}Connect was turned off, so the brew is no longer followed{% endif -%}
+    {%- elif trigger.id == 'timeout' and trigger.event.data.get('reason') == 'stop_failed' -%}
+      {%- if lang == 'ar' %}تعذر إلغاء التحضير، تحقق من الآلة{% else %}The brew could not be cancelled. Check the machine{% endif -%}
     {%- elif trigger.id == 'timeout' -%}
       {%- if lang == 'ar' %}لم تعلن الآلة انتهاء التحضير{% else %}The machine never said the brew finished{% endif -%}
     {#- A pour worked out after a link drop, not heard starting, may be over

@@ -34,7 +34,7 @@ from xbloom.exceptions import XBloomAPIError
 from .coffee_names import HubNames, name_key
 from .const import COMMUNITY_MACHINE, DOMAIN, ICED_RATIO_MAX
 from .suggestions import OwnSuggestion, async_own_suggestions
-from .tool_common import fail
+from .tool_common import fail, water_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,9 +154,8 @@ FLAVORS_COUNTED = 3
 
 def drink_of(recipe: dict[str, Any]) -> str | None:
     """"iced" or "hot", by how much water the recipe pours for its coffee."""
-    try:
-        ratio = float(recipe.get("water_ratio"))
-    except (TypeError, ValueError):
+    ratio = water_ratio(recipe)
+    if ratio is None:
         return None
     return "iced" if ratio <= ICED_RATIO_MAX else "hot"
 
@@ -704,15 +703,13 @@ class CommunityBrowser:
     async def _async_add_numbered(self, recipe: dict[str, Any], name: str) -> str:
         """Add a recipe under `name`, numbered when the library already has it.
 
-        The library replaces a recipe added under an existing name, and one of
-        your own must never be replaced by one from outside.
+        Signed in, the library is the cloud's, which takes two of one name.
         """
         taken = {str(r.get("name") or "").casefold() for r in self._coordinator.data or []}
         base, number = name, 2
         while name.casefold() in taken:
             name, number = f"{base} {number}", number + 1
-        await self._coordinator.async_add_recipe({**recipe, "name": name})
-        return name
+        return await self._coordinator.async_add_recipe({**recipe, "name": name})
 
     # ── The app's Recipes tab, for a signed-in account ───────────────────────
     #

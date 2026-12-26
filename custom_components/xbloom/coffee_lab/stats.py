@@ -29,6 +29,7 @@ PERIODS = (
 DEFAULT_PERIOD = "last_7_days"
 # A brew's dripper when it was tea (models.Brew.dripper, the cup's label).
 TEA = "Tea"
+XPOD = "xPod"
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,8 @@ def _when(record: Brew, zone: tzinfo) -> datetime | None:
 
 def made_coffee(record: Brew) -> bool:
     """False for a brew stopped once its coffee was ground: used, not made."""
+    if record.outcome:
+        return record.outcome != "stopped"
     return record.review is None or record.review.reason != "stopped_after_grinding"
 
 

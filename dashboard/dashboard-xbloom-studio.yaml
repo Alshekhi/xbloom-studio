@@ -262,9 +262,13 @@ views:
         (c.value | float) | round(1) | string | replace(''.0'', '''') }} instead of {{ (c.saved | float)
         | round(1) | string | replace(''.0'', '''') }}{% elif c.setting == ''ratio'' %}ratio 1:{{ (c.value
         | float) | round(1) | string | replace(''.0'', '''') }} instead of 1:{{ (c.saved | float) | round(1)
-        | string | replace(''.0'', '''') }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'',
-        '''') }} g instead of {{ (c.saved | float) | round(1) | string | replace(''.0'', '''') }} g{%
-        endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}.{% set f = state_attr(''sensor.xbloom_studio_brew_to_rate'',
+        | string | replace(''.0'', '''') }}{% elif c.setting == ''temperature'' %}temperature {{ {''20'':
+        ''RT'', ''98'': ''BP''}.get(((c.value | float) | round(1) | string | replace(''.0'', '''')), ((c.value
+        | float) | round(1) | string | replace(''.0'', ''''))) }} instead of {{ {''20'': ''RT'', ''98'':
+        ''BP''}.get(((c.saved | float) | round(1) | string | replace(''.0'', '''')), ((c.saved | float)
+        | round(1) | string | replace(''.0'', ''''))) }}{% else %}{{ (c.value | float) | round(1) | string
+        | replace(''.0'', '''') }} g instead of {{ (c.saved | float) | round(1) | string | replace(''.0'',
+        '''') }} g{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}.{% set f = state_attr(''sensor.xbloom_studio_brew_to_rate'',
         ''focus'') %}{% if f %}
 
 
@@ -414,8 +418,10 @@ views:
         for c in state_attr(''sensor.xbloom_studio_version_to_keep'', ''changes'') or [] %}{% if c.setting
         == ''grind'' %}grind {{ (c.value | float) | round(1) | string | replace(''.0'', '''') }}{% elif
         c.setting == ''ratio'' %}1:{{ (c.value | float) | round(1) | string | replace(''.0'', '''') }}{%
-        else %}{{ (c.value | float) | round(1) | string | replace(''.0'', '''') }} g{% endif %}{% if not
-        loop.last %}, {% endif %}{% endfor %} is worth brewing again.'
+        elif c.setting == ''temperature'' %}temperature {{ {''20'': ''RT'', ''98'': ''BP''}.get(((c.value
+        | float) | round(1) | string | replace(''.0'', '''')), ((c.value | float) | round(1) | string
+        | replace(''.0'', ''''))) }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'',
+        '''') }} g{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} is worth brewing again.'
     - type: tile
       entity: button.xbloom_studio_make_version_the_recipe
       name: Update the saved recipe
@@ -821,11 +827,14 @@ views:
 
         Versions with this bag: {% for v in o.versions %}{{ [((''grind '' ~ ((v.grind | float) | round(1)
         | string | replace(''.0'', '''')) ~ '''') if v.grind is not none else ''''), ((''1:'' ~ ((v.ratio
-        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else '''')]
-        | select | join('', '') }} — {% if v.verdict == ''again'' %}Keep it like this{% elif v.verdict
-        == ''fine'' %}Close, needs a tweak{% else %}Doesn''t suit this coffee{% endif %}{% if not loop.last
-        %}; {% endif %}{% endfor %}.{% endif %}{% elif source == ''community'' %}From the community, shared
-        by {{ ''xBloom'' if state_attr(''select.xbloom_studio_suggested_recipe'', ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'',
+        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else ''''),
+        ((''temperature '' ~ {''20'': ''RT'', ''98'': ''BP''}.get(((v.temperature | float) | round(1)
+        | string | replace(''.0'', '''')), ((v.temperature | float) | round(1) | string | replace(''.0'',
+        ''''))) ~ '''') if v.temperature | default(none) is not none else '''')] | select | join('', '')
+        }} — {% if v.verdict == ''again'' %}Keep it like this{% elif v.verdict == ''fine'' %}Close, needs
+        a tweak{% else %}Doesn''t suit this coffee{% endif %}{% if not loop.last %}; {% endif %}{% endfor
+        %}.{% endif %}{% elif source == ''community'' %}From the community, shared by {{ ''xBloom'' if
+        state_attr(''select.xbloom_studio_suggested_recipe'', ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'',
         ''author'')) }}. Using it adds it to your recipes.{% endif %}'
       visibility:
       - condition: state
@@ -1165,6 +1174,17 @@ views:
         state_not: unknown
       tap_action:
         action: none
+    - type: tile
+      entity: number.xbloom_studio_first_pour_temperature
+      name:
+        type: entity
+      icon_tap_action:
+        action: none
+      features:
+      - type: numeric-input
+        style: slider
+      tap_action:
+        action: none
     - type: markdown
       content: '{% set rdose = state_attr(''select.xbloom_studio_recipe'',''dose_g'') | float(0) %}
 
@@ -1213,6 +1233,9 @@ views:
 
         {% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}
 
+        {% set temps = state_attr(''number.xbloom_studio_first_pour_temperature'',''pour_temperatures_c'')
+        or [] %}
+
         {% set tu = states(''select.xbloom_studio_temperature_unit'') %}
 
         {% set wu = states(''select.xbloom_studio_weight_unit'') %}
@@ -1223,8 +1246,8 @@ views:
 
         {% for p in pours %}| {{ loop.index }} | {% set v = (p.volume_ml | float(0)) * factor %}{% if
         wu == ''oz'' %}{{ (v * 0.033814) | round(2) }} oz{% else %}{{ v | round(0) | int }} ml{% endif
-        %} | {% set c = p.temperature_c | float(0) %}{% if tu == ''f'' %}{{ (c * 9 / 5 + 32) | round(0)
-        | int }}°F{% else %}{{ c | round(0) | int }}°C{% endif %} |
+        %} | {% set c = temps[loop.index0] | default(p.temperature_c, true) | float(0) %}{% if tu == ''f''
+        %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F{% else %}{{ c | round(0) | int }}°C{% endif %} |
 
         {% endfor %}{% else %}_Pick a recipe to see its pours._{% endif %}'
     visibility:
@@ -3182,20 +3205,18 @@ views:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_update
         state: 'on'
+      features:
+      - type: update-actions
     - type: tile
       entity: update.xbloom_studio_firmware
       name:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_firmware

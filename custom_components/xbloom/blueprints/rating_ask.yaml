@@ -82,10 +82,14 @@ variables:
         {%- if lang == 'ar' -%}
           {%- set w = 'بدرجة طحن ' ~ v ~ ' بدل ' ~ s if c.setting == 'grind'
                  else 'بنسبة 1:' ~ v ~ ' بدل 1:' ~ s if c.setting == 'ratio'
+                 else 'بحرارة ' ~ ({'20': 'الغرفة', '98': 'الغليان'}.get(v, v))
+                      ~ ' بدل ' ~ ({'20': 'الغرفة', '98': 'الغليان'}.get(s, s)) if c.setting == 'temperature'
                  else 'بجرعة ' ~ v ~ ' غ بدل ' ~ s ~ ' غ' -%}
         {%- else -%}
           {%- set w = 'grind ' ~ v ~ ' instead of ' ~ s if c.setting == 'grind'
                  else 'ratio 1:' ~ v ~ ' instead of 1:' ~ s if c.setting == 'ratio'
+                 else 'temperature ' ~ ({'20': 'RT', '98': 'BP'}.get(v, v))
+                      ~ ' instead of ' ~ ({'20': 'RT', '98': 'BP'}.get(s, s)) if c.setting == 'temperature'
                  else v ~ ' g instead of ' ~ s ~ ' g' -%}
         {%- endif -%}
         {%- set cs.out = cs.out + [w] -%}

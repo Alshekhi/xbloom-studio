@@ -33,10 +33,10 @@ async def _lab():
     return lab, store, bag
 
 
-async def _brew(lab, bag, run, grind="50", ratio=16.0, grams=15, recipe="Test Hot"):
+async def _brew(lab, bag, run, grind="50", ratio=16.0, grams=15, recipe="Test Hot", **settings):
     return await lab.async_consume(
         bean_id=bag.id, grams=grams, run_id=run, recipe=recipe,
-        settings={"grind": grind, "ratio": ratio},
+        settings={"grind": grind, "ratio": ratio, **settings},
     )
 
 

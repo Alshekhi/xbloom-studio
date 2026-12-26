@@ -6,11 +6,11 @@ can your own automations or a service outside Home Assistant.
 
 | Event | When | Payload |
 |---|---|---|
-| `xbloom_brew_started` | the machine has accepted the brew — every step, including execute | `recipe_name`, `total_pours`, `recipe_water_ml`, `pours` (each pour's running water total `water_ml`, the wait after it `wait_s`, and what it pours: `volume_ml`, `temperature_c`, `pattern`, `flow_rate`), `settings` (`grind`, `water_ml`, `ratio`, `temperature_c` and `flow_rate` when every pour shares them, `dose_g`), `cup_type` |
-| `xbloom_brew_completed` | **The brew finished.** Key on this one. | `recipe_id`, `recipe_name`, `dose_g`, `cup_type`, `outcome`, `started_at`, `first_pour_at`, `ended_at`, `duration_s` (first pour to the machine's end signal; empty when either went unheard), and what it was made with: `grind`, `water_ml`, `ratio`, `temperature_c`, `flow_rate` (a value the pours disagree on is omitted rather than guessed). When the tank's low-water switch read low at the end, also `tank_low: true`, and `water_left_ml` when the switch tripped during this brew. With Coffee Lab on, `focus`: what to notice in this cup, or empty when there is nothing (see [What to notice](#what-to-notice)) |
+| `xbloom_brew_started` | the machine has accepted the brew — every step, including execute | `recipe_name`, `total_pours`, `recipe_water_ml`, `pours` (each pour's running water total `water_ml`, the wait after it `wait_s`, and what it pours: `volume_ml`, `temperature_c`, `pattern`, `flow_rate`), `settings` (`grind`, `water_ml`, `ratio`, `temperature_c` and `flow_rate` when every pour shares them, `first_pour_c`, `dose_g`), `cup_type` |
+| `xbloom_brew_completed` | **The brew finished.** Key on this one. | `recipe_id`, `recipe_name`, `dose_g`, `cup_type`, `outcome`, `started_at`, `first_pour_at`, `ended_at`, `duration_s` (first pour to the machine's end signal; empty when either went unheard), and what it was made with: `grind`, `water_ml`, `ratio`, `temperature_c`, `flow_rate` (a value the pours disagree on is omitted rather than guessed), and `first_pour_c` (the first pour's temperature). When the tank's low-water switch read low at the end, also `tank_low: true`, and `water_left_ml` when the switch tripped during this brew. With Coffee Lab on, `focus`: what to notice in this cup, or empty when there is nothing (see [What to notice](#what-to-notice)) |
 | `xbloom_brew_failed` | The brew could not start, or the machine gave up on it | `reason`, `recipe_name`, sometimes `step` / `error`; with `reason: no_water`, `water_needed_ml`, the recipe's water |
 | `xbloom_brew_stopped` | Someone stopped the brew | `by`, `recipe_name`, `ground` (whether the grinder had run), `dose_g` |
-| `xbloom_brew_timeout` | Ten minutes passed with no ending heard from the machine; time a brew spends paused for water does not count, for up to an hour | `recipe_name` |
+| `xbloom_brew_timeout` | Ten minutes passed with no ending heard from the machine; time a brew spends paused for water does not count, for up to an hour. Also when following the brew ended early, as `reason`: `connect_off`, Connect was turned off during it, or `stop_failed`, Cancel Brew could not reach the machine | `recipe_name`, `reason` when there is one |
 | `xbloom_stock_low` | With Coffee Lab on: a kind (coffee, xPod, tea) the home has had fell below the level set for it, in the measure chosen for it | `kind`, `measure`, `level`, `value`, `grams` (coffee and tea) or `pods` (xPods), counting the items whose amount is known, `bags`, `cups`, `days`, `unknown` (items left out because their amount is not known) |
 | `xbloom_stock_restored` | The same kind rose back to its level, usually a new bag | the same as `xbloom_stock_low` |
 | `xbloom_buy_again` | A finished bag was answered buy again: yes, and no other bag of that coffee is on hand | `bean_id`, `name`, `roaster` |
@@ -60,7 +60,7 @@ all — that case is genuinely unknown, and becomes `xbloom_brew_timeout` rather
 than a completion nobody can stand behind.
 
 `reason` on a failure is a code, not a sentence — `machine_not_found`,
-`bluetooth_error`, `recipe_not_found`, `not_configured`, `no_beans` — so the
+`bluetooth_error`, `recipe_not_found`, `share_link_unreadable`, `not_configured`, `no_beans` — so the
 wording belongs to whatever announces it.
 
 **A brew only starts once the machine has accepted every step.** A refused step
@@ -78,6 +78,8 @@ the step as `step`:
 - `not_on_home_screen` — the machine is not on its standby screen.
 - `no_water` — the tank is short of water.
 - `recipe_rejected` — the machine did not accept the recipe.
+- `command_error` — the machine answered the step with an error code instead of
+  its usual reply, and gives no reason.
 - `no_reply` — the machine never answered the step, or its replies could not
   be read.
 
@@ -197,7 +199,7 @@ target; it can never supply a URL.
 
 With Coffee Lab on, a brew that completed and is worth asking about gets one
 more message, later and on its own: `xbloom.rating.due`. Coffee Lab keeps a
-question per recipe, bag and version (grind and ratio): cups of the same
+question per recipe, bag and version (grind, ratio and the first pour's temperature): cups of the same
 one share it, and a different one gets its own, up to three at a time. The
 message is sent a quarter of an hour after the caller's last cup — when the
 dashboard's card appears too — and covers every question of theirs still
@@ -242,7 +244,7 @@ change and test `trigger.to_state.attributes.event_type`:
 
 | Event | Fired when | Data |
 |---|---|---|
-| `xbloom_brew_started` | the machine accepts the brew (also fires with Connect off); a refused brew fires `xbloom_brew_failed` instead | `recipe_name`, `total_pours`, `recipe_water_ml`, `pours` (each pour's running water total `water_ml`, the wait after it `wait_s`, and what it pours: `volume_ml`, `temperature_c`, `pattern`, `flow_rate`), `settings` (`grind`, `water_ml`, `ratio`, `temperature_c` and `flow_rate` when every pour shares them, `dose_g`), `cup_type` |
+| `xbloom_brew_started` | the machine accepts the brew (also fires with Connect off); a refused brew fires `xbloom_brew_failed` instead | `recipe_name`, `total_pours`, `recipe_water_ml`, `pours` (each pour's running water total `water_ml`, the wait after it `wait_s`, and what it pours: `volume_ml`, `temperature_c`, `pattern`, `flow_rate`), `settings` (`grind`, `water_ml`, `ratio`, `temperature_c` and `flow_rate` when every pour shares them, `first_pour_c`, `dose_g`), `cup_type` |
 | `xbloom_connect_ready` / `_connecting` / `_failed` / `_stopped` / `_auto_stopped` | the live session changes state | `reason` on failures and stops; `for_recipe: true` on connecting and ready when the session was opened only to send a picked recipe |
 | `xbloom_scale_weight_stable` | the weight settles while you're on the scale | `weight_g`, `unit` |
 | `xbloom_grinder_knob_changed` | a grinder knob is turned | `parameter`, `value` |

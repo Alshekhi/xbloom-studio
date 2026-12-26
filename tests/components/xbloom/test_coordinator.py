@@ -188,18 +188,25 @@ async def test_cloud_outage_does_not_overwrite_the_mirror() -> None:
 
 
 @pytest.mark.asyncio
-async def test_expired_token_raises_config_entry_auth_failed() -> None:
-    """This is what makes HA show the 'reconfigure' prompt."""
-    from homeassistant.exceptions import ConfigEntryAuthFailed
-
-    coord = _make(creds=CREDS)
+async def test_an_expired_sign_in_asks_for_a_login_and_keeps_the_recipes(caplog) -> None:
+    # Raised out of the first refresh, it kept the integration from loading.
+    coord = _make(creds=CREDS, stored=[CLOUD_RECIPE])
     with patch.object(
         type(coord._session()),
         "list_recipes",
         AsyncMock(side_effect=XBloomAuthError("expired", expired=True)),
     ):
-        with pytest.raises(ConfigEntryAuthFailed):
-            await coord._async_update_data()
+        assert await coord._async_update_data() == [CLOUD_RECIPE]
+    coord.config_entry.async_start_reauth.assert_called_once()
+    assert CREDS[CONF_CLOUD_EMAIL] not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [TimeoutError(), ValueError("not JSON")])
+async def test_an_odd_cloud_answer_serves_the_cached_mirror(error) -> None:
+    coord = _make(creds=CREDS, stored=[CLOUD_RECIPE])
+    with patch.object(type(coord._session()), "list_recipes", AsyncMock(side_effect=error)):
+        assert await coord._async_update_data() == [CLOUD_RECIPE]
 
 
 # --------------------------------------------------------------------------- #
@@ -209,7 +216,7 @@ async def test_expired_token_raises_config_entry_auth_failed() -> None:
 async def test_add_writes_locally_when_logged_out() -> None:
     coord = _make()
     await coord.async_add_recipe(LOCAL_RECIPE)
-    coord.store.async_add.assert_awaited_once_with(LOCAL_RECIPE)
+    coord.store.async_add.assert_awaited_once_with(LOCAL_RECIPE, replace=False, taken_ids=set())
     coord.async_refresh.assert_awaited_once()
 
 
@@ -483,17 +490,51 @@ async def test_login_clears_the_local_store_either_way() -> None:
     coord.store.async_replace_all.assert_awaited_once_with([])
 
 
+LOGIN = dict(email="a@b.c", password="p", member_id=1, token="t", remember=True, upload_local=True)
+
+
 @pytest.mark.asyncio
-async def test_a_failed_upload_does_not_abort_the_login() -> None:
-    """One rejected recipe must not leave the user half-logged-in."""
+async def test_a_recipe_the_cloud_refuses_is_archived_and_the_login_kept() -> None:
     coord = _make(stored=[LOCAL_RECIPE])
-    coord._cloud.list_recipes = AsyncMock(return_value=[])
     coord._cloud.create_recipe = AsyncMock(side_effect=XBloomAPIError("rejected"))
-    await coord.async_finalize_login(
-        email="a@b.c", password="p", member_id=1, token="t",
-        remember=True, upload_local=True,
-    )
+    coord.archive.async_add = AsyncMock()
+    assert await coord.async_finalize_login(**LOGIN) == ["Local Blend"]
+    # Under an id of its own: the archive hides whatever has the id it holds.
+    archived = coord.archive.async_add.await_args.args[0]
+    assert archived["name"] == "Local Blend" and archived["id"] != LOCAL_RECIPE["id"]
     assert _saved_creds(coord)[CONF_CLOUD_TOKEN] == "t"
+
+
+@pytest.mark.asyncio
+async def test_a_connection_lost_while_uploading_loses_nothing_and_repeats_nothing() -> None:
+    recipes = [{"id": f"local-{n}", "name": n} for n in ("One", "Two", "Three")]
+    coord = _make(stored=recipes)
+    coord._cloud.create_recipe = AsyncMock(side_effect=[None, aiohttp.ClientError("gone")])
+    with pytest.raises(aiohttp.ClientError):
+        await coord.async_finalize_login(**LOGIN)
+    coord.store.async_delete.assert_awaited_once_with("local-One")
+    coord.store.async_replace_all.assert_not_called()
+    coord.hass.config_entries.async_update_entry.assert_not_called()
+    coord.async_refresh.assert_awaited_once()  # the uploaded one leaves the screen
+
+
+@pytest.mark.asyncio
+async def test_a_recipe_uploaded_by_a_sign_in_that_lost_the_answer_is_not_uploaded_again() -> None:
+    pours = [{"volume_ml": 288, "temperature_c": 92, "pattern": 2}]
+    mine = {"id": "local-1", "name": "Mine", "dose_g": 18, "ratio": "1:16", "pours": pours}
+    same = {**mine, "id": "55", "color_hex": "#000000", "created_at_ms": 5}
+    other = {**mine, "id": "local-2", "dose_g": 16}
+    coord = _make(stored=[mine, other])
+    coord._cloud.list_recipes = AsyncMock(return_value=[same])
+    assert await coord.async_local_only_recipes(1, "t") == [other]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ValueError("not JSON"), AttributeError("null"), TypeError("list")])
+async def test_an_answer_that_is_not_one_serves_the_copy_kept_here(error) -> None:
+    coord = _make(creds=CREDS, stored=[CLOUD_RECIPE])
+    coord._session = lambda: MagicMock(list_recipes=AsyncMock(side_effect=error))
+    assert await coord._async_library() == [CLOUD_RECIPE]
 
 
 @pytest.mark.asyncio
@@ -506,3 +547,45 @@ async def test_reauth_updates_credentials_without_reconciling() -> None:
     assert _saved_creds(coord)[CONF_CLOUD_TOKEN] == "tok-fresh"
     coord._cloud.create_recipe.assert_not_called()
     coord.store.async_replace_all.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_page_for_an_answer_archives_nothing() -> None:
+    class NoAnswer(XBloomAPIError, ValueError):
+        """As the library raises it."""
+
+    coord = _make(stored=[LOCAL_RECIPE])
+    coord._cloud.create_recipe = AsyncMock(side_effect=NoAnswer("not JSON"))
+    coord.archive.async_add = AsyncMock()
+    with pytest.raises(XBloomAPIError):
+        await coord.async_finalize_login(**LOGIN)
+    coord.archive.async_add.assert_not_awaited()
+    coord.store.async_delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_account_recipe_changed_while_signed_out_is_asked_about_and_updated() -> None:
+    pours = [{"volume_ml": 288, "temperature_c": 92, "pattern": 2}]
+    theirs = {"id": "55", "name": "Mine", "dose_g": 18, "ratio": "1:16", "pours": pours}
+    coord = _make()
+    await coord.async_replace_recipe({**theirs, "grind_size": 60})
+    [changed] = coord.store.async_replace.await_args.args
+    coord = _make(stored=[changed])
+    coord._cloud.list_recipes = AsyncMock(return_value=[theirs])
+    coord._cloud.update_recipe = AsyncMock()
+    assert await coord.async_local_only_recipes(1, "t") == [changed]
+    await coord.async_finalize_login(**LOGIN)
+    coord._cloud.update_recipe.assert_awaited_once_with(1, "t", "55", changed)
+    coord._cloud.create_recipe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_edit_leaves_the_account_s_recipe_in_sight() -> None:
+    edited = {**CLOUD_RECIPE, "grind_size": 60, "changed_signed_out": True}
+    coord = _make(stored=[edited])
+    coord._cloud.list_recipes = AsyncMock(return_value=[CLOUD_RECIPE])
+    coord._cloud.update_recipe = AsyncMock(side_effect=XBloomAPIError("busy"))
+    coord.archive.async_add = AsyncMock()
+    assert await coord.async_finalize_login(**LOGIN) == ["Cloud Blend"]
+    archived = coord.archive.async_add.await_args.args[0]
+    assert archived["id"] != CLOUD_RECIPE["id"] and "changed_signed_out" not in archived

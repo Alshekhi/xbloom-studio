@@ -53,6 +53,12 @@ from xbloom.ble import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long a command waits for a Connect session that is opening to be ready:
+# connected, subscribed to the machine's replies, handshake answered. Opening
+# that fails ends the wait at once; one that works has taken 12 s to connect
+# through a proxy, and the handshake can take 9 s more.
+SESSION_READY_TIMEOUT_S = 30.0
+
 
 # Signal names. Per-entry so multiple machines (rare) don't cross-talk.
 def signal_event(entry_id: str) -> str:
@@ -61,7 +67,8 @@ def signal_event(entry_id: str) -> str:
 
 
 def signal_brew_lifecycle(entry_id: str) -> str:
-    """Brew started/ended: payload str ('started'|'ended')."""
+    """Payload str: 'started' or 'ended', or 'followed' for a brew already
+    running, started with the machine's own button, that is followed from here."""
     return f"xbloom_ble_brewlife_{entry_id}"
 
 
@@ -130,6 +137,19 @@ def held_session(entry):
     if listener is None or not getattr(listener, "is_running", False):
         return None
     return listener
+
+
+async def ready_session(entry):
+    """`held_session`, waiting first while it is still opening.
+
+    Connect counts as on, and the link as taken, seconds before a command can
+    go over it.
+    """
+    session = held_session(entry)
+    if session is None or session.is_ready:
+        return session
+    await session.wait_ready(SESSION_READY_TIMEOUT_S)
+    return held_session(entry)
 
 
 class FirstPourFromWater:
@@ -910,7 +930,6 @@ class XBloomBrewEventBleEntity(EventEntity):
         self._brew_started_fired = False
         self._brew_done_fired = False
         self._last_recipe_name: str | None = None
-        self._last_is_tea = False
         # When this brew's first pour began, so `brew_done` can say how long it
         # took — counted the way the recorded brew time is, first pour to end.
         self._first_pour_at = None
@@ -1030,12 +1049,10 @@ class XBloomBrewEventBleEntity(EventEntity):
                 self._trigger_event(
                     "brew_done",
                     {"recipe_name": self._last_recipe_name or "",
-                     "duration_s": duration_s,
-                     **({"is_tea": True} if self._last_is_tea else {})},
+                     "duration_s": duration_s},
                 )
                 self._first_pour_at = None
                 self._last_recipe_name = None
-                self._last_is_tea = False
                 self._brew_started_fired = False
                 self.async_write_ha_state()
 
@@ -1073,7 +1090,6 @@ class XBloomBrewEventBleEntity(EventEntity):
             )
             self._first_pour_at = None
             self._last_recipe_name = None
-            self._last_is_tea = False
             self._brew_started_fired = False
             self.async_write_ha_state()
 
@@ -1090,11 +1106,10 @@ class XBloomBrewEventBleEntity(EventEntity):
 
         @callback
         def _on_lifecycle(phase: str) -> None:
-            self._followed = phase == "started"
+            self._followed = phase in ("started", "followed")
             if phase == "ended":
                 _release_water_latch()
-                # A tea stopped before its end is not the next slot brew.
-                self._last_is_tea = False
+                self._last_recipe_name = None
             # Reset both latches at the start of each brew
             if phase == "started":
                 self._brew_started_fired = False
@@ -1110,7 +1125,6 @@ class XBloomBrewEventBleEntity(EventEntity):
             # selected recipe name, before any BLE traffic. Cache it so we
             # can attach it to brew_started / brew_done events.
             self._last_recipe_name = event.data.get("recipe_name", "")
-            self._last_is_tea = bool(event.data.get("is_tea"))
 
         eid = self._entry.entry_id
         self.async_on_remove(

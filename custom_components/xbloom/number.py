@@ -30,11 +30,13 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .ble_entities import send_brewer_temp_live, signal_event
-from .tool_common import require_machine_control
+from .tool_common import first_pour_temperature, require_machine_control, water_ratio
 from .const import DOMAIN, SIGNAL_TASTE, TASTE_GRIND
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
+from .prepare import picked_recipe_changed, temperature_slider_value
 from xbloom import spec
+from xbloom.brew_scale import with_first_pour_temperature
 from xbloom.ble import packet_grinder_set
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,6 +72,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
         XBloomBrewGrindNumber(entry),
         XBloomBrewRatioNumber(entry),
         XBloomBrewDoseNumber(entry),
+        XBloomFirstPourTemperatureNumber(entry),
     ])
     # Coffee Lab's, only while it is switched on.
     async_add_entities(coffee_lab_entities(entry.runtime_data.coffee_lab, "number"))
@@ -420,8 +423,11 @@ class _XBloomRecipeOverrideNumber(_XBloomNumberBase):
         self._seed_from_recipe()
 
         @callback
-        def _on_recipe_change(_event) -> None:
-            self._seed_from_recipe()
+        def _on_recipe_change(event) -> None:
+            # The library changing also writes the picker, with its options;
+            # what was set by hand stays unless the recipe itself changed.
+            if picked_recipe_changed(event):
+                self._seed_from_recipe()
 
         self.async_on_remove(
             async_track_state_change_event(
@@ -498,7 +504,15 @@ class XBloomBrewRatioNumber(_XBloomRecipeOverrideNumber):
     _attr_native_step = spec.RATIO_DENOM.step
     _attr_icon = "mdi:scale-balance"
     _default_value = 16.0
-    _recipe_attr = "water_ratio"
+
+    @callback
+    def _seed_from_recipe(self) -> None:
+        recipe = self.hass.states.get(_RECIPE_SELECT)
+        ratio = water_ratio(recipe.attributes) if recipe is not None else None
+        if ratio is None:
+            return
+        self._current_value = ratio
+        self.async_write_ha_state()
 
 
 class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):
@@ -540,3 +554,42 @@ class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):
             return int(ct) != self._XPOD_CUP
         except (TypeError, ValueError):
             return True
+
+
+class XBloomFirstPourTemperatureNumber(_XBloomRecipeOverrideNumber):
+    """How hot this brew's first pour is; the other pours move with it.
+
+    In the brewer's own terms, like Brew Temperature: 39 is RT, 96 is BP.
+    """
+
+    _attr_translation_key = "first_pour_temperature"
+    _attr_unique_id = "xbloom_first_pour_temperature"
+    _attr_native_min_value = spec.BREW_TEMP_DISPLAY_MIN
+    _attr_native_max_value = spec.BREW_TEMP_DISPLAY_MAX
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = "°C"
+    _attr_icon = "mdi:thermometer-water"
+    _default_value = 93.0
+
+    # What was asked for since the recipe was picked, in °C as sent.
+    _asked: float | None = None
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._asked = spec.brew_temp_display_to_wire(value)
+        await super().async_set_native_value(value)
+
+    @callback
+    def _seed_from_recipe(self) -> None:
+        self._asked = None
+        saved = first_pour_temperature(self._recipe_value("pours"))
+        if saved is not None:
+            self._current_value = float(temperature_slider_value(saved))
+        self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Every pour's temperature in this brew, in °C as sent."""
+        pours = self._recipe_value("pours") or []
+        if self._asked is not None:
+            pours = with_first_pour_temperature({"pours": pours}, self._asked)["pours"]
+        return {"pour_temperatures_c": [p.get("temperature_c") for p in pours]}

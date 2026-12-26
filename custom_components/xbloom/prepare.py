@@ -27,8 +27,11 @@ from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
+from xbloom import spec
+
 from .coffee_lab.inventory import kind_of_cup
 from .const import SIGNAL_TASTE
+from .tool_common import first_pour_temperature, water_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,12 +40,13 @@ BAG = "select.xbloom_studio_coffee_bag"
 DOSE = "number.xbloom_studio_brew_dose"
 RATIO = "number.xbloom_studio_brew_ratio"
 GRIND = "number.xbloom_studio_brew_grind_size"
+TEMPERATURE = "number.xbloom_studio_first_pour_temperature"
 USE_GRINDER = "switch.xbloom_studio_use_grinder"
 CONNECT = "switch.xbloom_studio_connect"
 IN_RANGE = "binary_sensor.xbloom_studio_in_range"
 BREW_STATUS = "sensor.xbloom_studio_brew_status"
 
-WATCHED = [RECIPE, BAG, DOSE, RATIO, GRIND, USE_GRINDER]
+WATCHED = [RECIPE, BAG, DOSE, RATIO, GRIND, TEMPERATURE, USE_GRINDER]
 # After a brew that made no coffee Connect stays on for the next pick; with no
 # pick this long after, it is let go, so the app can have the machine back.
 IDLE_RELEASE_S = 300
@@ -72,32 +76,81 @@ def signal_prepared(entry_id: str) -> str:
     return f"xbloom_prepared_{entry_id}"
 
 
+def temperature_slider_value(temperature_c: float) -> int:
+    """Where First Pour Temperature stands for a temperature as sent: 39 is RT, 96 is BP."""
+    return spec.brew_temp_wire_to_display(spec.brew_temp_snap(temperature_c))
+
+
+def picked_recipe_changed(event: Event) -> bool:
+    """Whether the recipe picker now holds another recipe, or this one edited.
+
+    A recipe added to the library changes the picker's options alone.
+    """
+    def recipe(state: Any) -> dict[str, Any] | None:
+        if state is None or state.state in UNUSABLE:
+            return None
+        return {k: v for k, v in state.attributes.items() if k != "options"}
+
+    return recipe(event.data.get("old_state")) != recipe(event.data.get("new_state"))
+
+
+def moved_temperature(brew_temperatures: Any, pours: Any) -> float | None:
+    """The first pour's temperature to send, or None when it is the recipe's own.
+
+    `brew_temperatures` is First Pour Temperature's `pour_temperatures_c`. The
+    slider's position is not enough: a recipe saved at 97 stands at 95 before
+    anyone has asked for 95.
+    """
+    saved = first_pour_temperature(pours)
+    try:
+        asked = float(brew_temperatures[0])
+    except (IndexError, TypeError, ValueError):
+        return None
+    return None if saved is None or asked == saved else asked
+
+
 def changes_from_recipe(
     saved: Mapping[str, Any], dose: float | None, ratio: float | None,
-    grind_size: int | None, use_grinder: bool | None,
+    grind_size: int | None, use_grinder: bool | None, temperature: float | None = None,
 ) -> dict[str, dict[str, Any]]:
     """What a brew changes from the recipe as saved: {field: {saved, now}}.
 
     The water is not a setting of its own — it follows the dose and the ratio —
     but it is what changes in the cup, so it is given whenever either does.
+    `temperature` is the first pour's; the others move with it.
     """
     changes: dict[str, dict[str, Any]] = {}
-    for key, attr, now in (
-        ("dose", "dose_g", dose), ("ratio", "water_ratio", ratio), ("grind_size", "grinder_size", grind_size),
+    saved_ratio = water_ratio(saved)
+    for key, was, now in (
+        ("dose", saved.get("dose_g"), dose), ("ratio", saved_ratio, ratio),
+        ("grind_size", saved.get("grinder_size"), grind_size),
     ):
-        if now is not None and saved.get(attr) is not None and float(saved[attr]) != float(now):
-            changes[key] = {"saved": saved[attr], "now": now}
-    if ("dose" in changes or "ratio" in changes) and saved.get("dose_g") and saved.get("water_ratio"):
+        if now is not None and was is not None and float(was) != float(now):
+            changes[key] = {"saved": was, "now": now}
+    if ("dose" in changes or "ratio" in changes) and saved.get("dose_g") and saved_ratio:
         changes["water"] = {
-            "saved": round(float(saved["dose_g"]) * float(saved["water_ratio"])),
+            "saved": round(float(saved["dose_g"]) * saved_ratio),
             "now": round(float(dose if dose is not None else saved["dose_g"])
-                         * float(ratio if ratio is not None else saved["water_ratio"])),
+                         * float(ratio if ratio is not None else saved_ratio)),
         }
+    saved_temperature = first_pour_temperature(saved.get("pours"))
+    if None not in (temperature, saved_temperature) and temperature != saved_temperature:
+        changes["temperature"] = {"saved": saved_temperature, "now": temperature}
     # A recipe marks pre-ground coffee as grinder_size_enabled 2.
     saved_grinder = saved.get("grinder_size_enabled") != 2
     if use_grinder is not None and use_grinder != saved_grinder:
         changes["use_grinder"] = {"saved": saved_grinder, "now": use_grinder}
     return changes
+
+
+def picked_temperature(hass: HomeAssistant) -> float | None:
+    """The dashboard's temperature for this brew, or None when it is the recipe's own."""
+    slider, recipe = hass.states.get(TEMPERATURE), hass.states.get(RECIPE)
+    if slider is None or recipe is None:
+        return None
+    return moved_temperature(
+        slider.attributes.get("pour_temperatures_c"), recipe.attributes.get("pours"),
+    )
 
 
 def dashboard_brew(hass: HomeAssistant) -> dict:
@@ -113,6 +166,8 @@ def dashboard_brew(hass: HomeAssistant) -> dict:
             data[key] = cast(st.state)
         except (TypeError, ValueError):
             continue
+    if (temperature := picked_temperature(hass)) is not None:
+        data["temperature"] = temperature
     return data
 
 
@@ -142,6 +197,10 @@ class BrewPreparer:
         # the picks are cleared, so pre-ground for one brew is not every brew.
         self.grinder_before: str | None = None
         self._lock = asyncio.Lock()
+        # The preparation prepare_brew is waiting for.
+        self._asked: asyncio.Task | None = None
+        # That preparation was called off, rather than replaced by a start.
+        self._called_off = False
         self._timer: CALLBACK_TYPE | None = None
         self._task: asyncio.Task | None = None
         self.ready = False
@@ -203,7 +262,13 @@ class BrewPreparer:
         # Entities appearing at startup are not someone choosing a recipe.
         if old is None or new is None or old.state == "unavailable" or self._quiet:
             return
-        if old.state == new.state and event.data["entity_id"] != RECIPE:
+        # A temperature asked for where the slider already stands moves only
+        # its pours (moved_temperature).
+        same = old.state == new.state and (
+            old.attributes.get("pour_temperatures_c") == new.attributes.get("pour_temperatures_c"))
+        if event.data["entity_id"] == RECIPE:
+            same = not picked_recipe_changed(event)
+        if same:
             return
         if event.data["entity_id"] == RECIPE and new.state not in UNUSABLE:
             self._cancel_idle_release()
@@ -261,6 +326,10 @@ class BrewPreparer:
             self._sent = True
             try:
                 info = await self._prepare(dashboard_brew(self._hass))
+            except asyncio.CancelledError:
+                # Still being prepared when newer picks took its place.
+                self._set_ready(False, None, preparing=self._timer is not None)
+                raise
             except Exception as err:  # noqa: BLE001 — the reason is shown, not raised
                 key = getattr(err, "translation_key", None) or type(err).__name__
                 _LOGGER.warning("xbloom: the picked recipe was not prepared: %s", err)
@@ -292,6 +361,17 @@ class BrewPreparer:
         machine has accepted it.
         """
         self._cancel_timer()
+        self._called_off = False
+        self._asked = self._hass.async_create_task(self._async_send_asked())
+        try:
+            await self._asked
+        except asyncio.CancelledError:
+            if (caller := asyncio.current_task()) is not None and caller.cancelling():
+                raise
+            # Called off with its recipe unpicked, or a start took its place.
+            raise PrepareRefused("no_recipe" if self._called_off else "brewing") from None
+
+    async def _async_send_asked(self) -> None:
         async with self._lock:
             if (missing := self._missing()) is not None:
                 self._set_ready(False, missing)
@@ -300,6 +380,10 @@ class BrewPreparer:
             self._sent = True
             try:
                 info = await self._prepare(dashboard_brew(self._hass))
+            except asyncio.CancelledError:
+                # Still being prepared when newer picks took its place.
+                self._set_ready(False, None, preparing=self._timer is not None)
+                raise
             except Exception as err:
                 self._set_ready(False, getattr(err, "translation_key", None) or type(err).__name__)
                 self._announce_failure(err)
@@ -319,12 +403,15 @@ class BrewPreparer:
             if self._timer is not None:
                 self._cancel_timer()
                 self._task = self._hass.async_create_task(self._prepare_picks())
-            task = self._task
-            if task is not None and not task.done():
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout)
-                except TimeoutError:
+            sending = [t for t in (self._task, self._asked) if t is not None and not t.done()]
+            if sending:
+                _done, late = await asyncio.wait(sending, timeout=timeout)
+                for task in late:
+                    # Two senders at once would read each other's answers.
+                    task.cancel()
+                if late:
                     _LOGGER.warning("xbloom: preparation still running at start — sending the whole brew")
+                    await asyncio.wait(late, timeout=1)
         finally:
             self._cancel_announce()
             self._starting = False
@@ -381,6 +468,13 @@ class BrewPreparer:
     @callback
     def _idle_release(self, _now=None) -> None:
         self._idle_timer = None
+        status = self._hass.states.get(BREW_STATUS)
+        if self._brew_running():
+            return   # started without a pick; its own end lets Connect go
+        if status is not None and status.state in BUSY:
+            # One of the machine's own recipes, over the session's link.
+            self._idle_timer = async_call_later(self._hass, IDLE_RELEASE_S, self._idle_release)
+            return
         recipe = self._hass.states.get(RECIPE)
         if recipe is None or recipe.state in UNUSABLE:
             self._hass.async_create_task(self._release())
@@ -400,6 +494,10 @@ class BrewPreparer:
         """
         if not (self._sent or self.owns_connect):
             return
+        if self._brew_running():
+            # Nothing to take back from a brew under way; its end clears the picks.
+            self.owns_connect = False
+            return
         await self._take_back()
         self.owns_connect = False
         await self._clear_picks(bag=False)
@@ -408,16 +506,21 @@ class BrewPreparer:
         """A change of mind: take back what was sent, unpick the recipe.
 
         The bag stays picked — changing the recipe is not changing the coffee.
-        Connect goes off again only if this turned it on.
+        Connect goes off again only if this turned it on. A brew under way has
+        nothing left to take back: Cancel Brew stops it.
         """
+        if self._brew_running():
+            return
         await self._take_back()
         await self._clear_picks(bag=False)
         await self._release()
 
     async def _take_back(self) -> None:
         self._cancel_timer()
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
+        self._called_off = True
+        for task in (self._task, self._asked):
+            if task is not None and not task.done():
+                task.cancel()
         async with self._lock:
             if self._sent:
                 try:
@@ -450,6 +553,10 @@ class BrewPreparer:
         self._cancel_idle_release()
         if not self.owns_connect:
             return
+        await self.async_close_link()
+
+    async def async_close_link(self) -> None:
+        """Turn Connect off without taking back what was sent."""
         self.owns_connect = False
         self._releasing = True
         try:

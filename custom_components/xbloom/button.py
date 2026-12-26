@@ -22,6 +22,7 @@ from .tool_common import refuse
 from .coordinator import XBloomCoordinator
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
+from .prepare import picked_temperature
 from .tool_common import refuse
 
 _LOGGER = logging.getLogger(__name__)
@@ -258,7 +259,7 @@ class XBloomStartBrewButton(CoordinatorEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Delegate to xbloom.start_brew for the currently selected recipe.
 
-        The brew customizer's three sliders are folded in as one-off overrides:
+        The brew customizer's sliders are folded in as one-off overrides:
         left untouched they equal the recipe's own values, so a plain press
         still brews the recipe exactly. Grinder use is governed by
         ``switch.xbloom_studio_use_grinder`` (start_brew reads it when
@@ -285,6 +286,9 @@ class XBloomStartBrewButton(CoordinatorEntity, ButtonEntity):
             data["grind_size"] = int(grind)
         if dose is not None:          # absent/unavailable (xPod) → keep recipe dose
             data["dose"] = dose
+        temperature = picked_temperature(self.hass)
+        if temperature is not None:
+            data["temperature"] = temperature
         await self.hass.services.async_call(
             DOMAIN, "start_brew", data, blocking=False
         )
@@ -632,14 +636,15 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
                 ratio, grind, dose,
             )
             return
+        data = {
+            "new_name": new_name,
+            "dose": dose,
+            "ratio": ratio,
+            "grind_size": int(grind),
+        }
+        temperature = picked_temperature(self.hass)
+        if temperature is not None:
+            data["temperature"] = temperature
         await self.hass.services.async_call(
-            DOMAIN, "save_scaled_recipe",
-            {
-                "new_name": new_name,
-                "recipe_name": sel.state,
-                "dose": dose,
-                "ratio": ratio,
-                "grind_size": int(grind),
-            },
-            blocking=False,
+            DOMAIN, "save_scaled_recipe", data, blocking=False,
         )

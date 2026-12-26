@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .models import Bean, Brew
-from .stats import moment
+from .stats import TEA, XPOD, moment
 
 MEASURES: dict[str, tuple[str, ...]] = {
     "coffee": ("days", "grams", "cups", "bags"),
@@ -84,8 +84,9 @@ def pace(kind: str, beans: list[Bean], brews: list[Brew], now: datetime) -> tupl
     used = [
         (r, when) for r in brews
         # A brew from no bag, with a dose, was coffee from somewhere: it
-        # still says how fast coffee goes.
-        if (r.bean_id in ids or (kind == "coffee" and r.bean_id is None and r.dose_g))
+        # still says how fast coffee goes. Not a pod or tea from no item.
+        if (r.bean_id in ids or (kind == "coffee" and r.bean_id is None and r.dose_g
+                                 and r.dripper not in (TEA, XPOD)))
         and (when := moment(r.brewed_at or r.recorded_at, now.tzinfo))
         and since <= when <= now
     ]

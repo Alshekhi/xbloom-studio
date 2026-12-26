@@ -219,6 +219,8 @@ class XBloomBrewPausedSensor(BinarySensorEntity):
         @callback
         def _on_lifecycle(phase: str) -> None:
             # Started or ended, a pause does not carry over.
+            if phase == "followed":
+                return
             if phase == "started":
                 self._on_module_screen = False
             else:

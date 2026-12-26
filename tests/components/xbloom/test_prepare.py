@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -105,10 +105,15 @@ class _Rig:
         self.hass.states_by_id[entity_id] = new
         event = SimpleNamespace(data={
             "entity_id": entity_id,
-            "old_state": None if old is None else _State(state=old),
-            "new_state": _State(state=new),
+            "old_state": None if old is None else self._state(entity_id, old),
+            "new_state": self._state(entity_id, new),
         })
         self.preparer._on_change(event)
+
+    @staticmethod
+    def _state(entity_id: str, state: str):
+        # The picker carries the recipe itself.
+        return _State(state=state, attributes={"id": state} if entity_id == prep.RECIPE else {})
 
     def status(self, old: str, new: str):
         self.hass.states_by_id[prep.BREW_STATUS] = new
@@ -546,3 +551,140 @@ async def test_a_start_announces_itself_not_what_it_sent(rig_factory):
     await rig.preparer.async_settled()
     await rig.settle()
     assert _announced(rig) == []
+
+
+@pytest.mark.parametrize("brewing, saved, sent", [
+    ([90.0, 82.0], 93, 90.0), ([93.0], 93, None), ([97], 97, None), ([95.0], 97, 95.0),
+    ([], 93, None), (None, 93, None), ([90.0], None, None),
+])
+def test_only_a_temperature_that_differs_is_sent(brewing, saved, sent):
+    assert prep.moved_temperature(brewing, [{"temperature_c": saved}]) == sent
+
+
+def test_the_first_pours_temperature_is_a_change():
+    saved = {"pours": [{"temperature_c": 93}, {"temperature_c": 85}]}
+    assert prep.changes_from_recipe(saved, None, None, None, None, 90.0) == {
+        "temperature": {"saved": 93, "now": 90.0},
+    }
+    assert prep.changes_from_recipe(saved, None, None, None, None, 93.0) == {}
+    assert prep.changes_from_recipe({}, None, None, None, None, 93.0) == {}
+
+
+async def test_a_temperature_asked_for_where_the_slider_stands_prepares_again(rig_factory):
+    # A recipe saved at 97 stands at 95; asking for 95 changes only its pours.
+    rig = rig_factory()
+    for after, times in (([95.0], 1), ([95.0], 1)):
+        rig.preparer._on_change(SimpleNamespace(data={
+            "entity_id": prep.TEMPERATURE,
+            "old_state": _State(state="95", attributes={"pour_temperatures_c": [97.0] if not rig.prepared else after}),
+            "new_state": _State(state="95", attributes={"pour_temperatures_c": after}),
+        }))
+        await rig.settle()
+        assert len(rig.prepared) == times
+
+
+async def test_connect_is_kept_while_a_brew_started_without_a_pick_runs(rig_factory):
+    rig = rig_factory()
+    rig.preparer.owns_connect = True
+    rig.hass.states_by_id[prep.RECIPE] = "unknown"
+    rig.preparer._brew_running = lambda: True
+    released = rig.preparer._release = AsyncMock()
+    rig.preparer._idle_release()
+    assert not released.called
+    # Nor is a quit sent to the machine when Connect is turned off by hand.
+    quit_ = rig.preparer._send_quit = AsyncMock()
+    rig.preparer._sent = True
+    await rig.preparer.async_undo()
+    quit_.assert_not_awaited()
+    assert rig.preparer.owns_connect is False
+
+
+async def test_cancelling_a_preparation_leaves_a_running_brew_alone(rig_factory):
+    rig = rig_factory()
+    rig.preparer._sent = rig.preparer.owns_connect = True
+    rig.preparer._brew_running = lambda: True
+    quit_, release = AsyncMock(), AsyncMock()
+    rig.preparer._send_quit, rig.preparer._release = quit_, release
+    await rig.preparer.async_cancel()
+    quit_.assert_not_awaited()
+    release.assert_not_awaited()
+
+
+async def test_connect_is_kept_while_the_machine_brews_its_own_recipe(rig_factory):
+    rig = rig_factory()
+    rig.hass.states_by_id[prep.RECIPE] = "unknown"
+    rig.hass.states_by_id[prep.BREW_STATUS] = "brewing"
+    release = rig.preparer._release = AsyncMock()
+    rig.preparer._idle_release()
+    assert not release.called and rig.delays[-1] == prep.IDLE_RELEASE_S, "asked again later"
+
+
+@pytest.mark.parametrize("new, changed", [
+    ({"id": "1", "dose_g": 18, "options": ["A", "B"]}, False),
+    ({"id": "1", "dose_g": 16, "options": ["A"]}, True),
+    ({"id": "2", "dose_g": 18, "options": ["A"]}, True),
+])
+async def test_a_recipe_added_to_the_library_leaves_what_was_picked(new, changed, rig_factory):
+    rig = rig_factory()
+    event = SimpleNamespace(data={
+        "entity_id": prep.RECIPE,
+        "old_state": _State(state="A", attributes={"id": "1", "dose_g": 18, "options": ["A"]}),
+        "new_state": _State(state="A", attributes=new)})
+    assert prep.picked_recipe_changed(event) is changed
+    rig.preparer._on_change(event)
+    assert bool(rig.timers) is changed
+
+
+async def test_a_start_waits_for_a_preparation_prepare_brew_is_sending(rig_factory):
+    rig = rig_factory()
+    gate, ended = asyncio.Event(), []
+
+    async def slow(_data):
+        try:
+            await gate.wait()
+        finally:
+            ended.append(True)
+
+    rig.preparer._prepare = slow
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    settled = asyncio.ensure_future(rig.preparer.async_settled())
+    await asyncio.sleep(0.01)
+    assert not settled.done()
+    gate.set()
+    await asyncio.wait_for(asyncio.gather(asked, settled), 1)
+
+    # One that overruns stops sending before the start goes on, and says so.
+    gate.clear()
+    ended.clear()
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(rig.preparer.async_settled(timeout=0.01), 1)
+    assert ended == [True]
+    with pytest.raises(prep.PrepareRefused):
+        await asked
+    assert (rig.preparer.ready, rig.preparer.preparing) == (False, False)
+
+
+async def test_new_picks_while_one_is_sent_are_still_being_prepared(rig_factory):
+    rig = rig_factory()
+    rig.preparer._prepare = lambda _data: asyncio.Event().wait()
+    rig.change(prep.RECIPE, "A")
+    rig.timers.pop()(None)
+    await asyncio.sleep(0.01)
+    rig.change(prep.DOSE, "18.0")
+    await asyncio.sleep(0.01)
+    assert rig.preparer.preparing
+
+
+@pytest.mark.parametrize("call_off", ["async_undo", "async_cancel"])
+async def test_calling_off_ends_a_preparation_prepare_brew_waits_for(rig_factory, call_off):
+    # Turning Connect off waited for it to finish: the recipe was sent after.
+    rig = rig_factory()
+    rig.preparer._prepare = lambda _data: asyncio.Event().wait()
+    asked = asyncio.ensure_future(rig.preparer.async_prepare_now())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(getattr(rig.preparer, call_off)(), 1)
+    with pytest.raises(prep.PrepareRefused) as err:
+        await asked
+    assert err.value.reason == "no_recipe"

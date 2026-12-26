@@ -66,6 +66,9 @@ class _FakeBle:
     async def brew(self, recipe):
         return None
 
+    async def send_command(self, name, frame, **_kw):
+        return True
+
     async def wait_for_completion(self, timeout=600.0):
         if _FakeBle.enjoy:
             return True

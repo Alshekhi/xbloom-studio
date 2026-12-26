@@ -96,11 +96,13 @@ async def test_brew_done_says_when_it_was_a_tea():
 
 @pytest.mark.asyncio
 async def test_a_tea_started_at_the_button_is_done_as_a_tea():
-    # A prepared tea started with the machine's button is not followed, so
-    # ENJOY announces it before its completion does.
-    async with _entity() as (ent, bus, on_event, _on_lifecycle):
-        bus["xbloom_brew_started"](MagicMock(data={"recipe_name": "Sencha", "is_tea": True}))
+    async with _entity() as (ent, bus, on_event, on_lifecycle):
+        on_lifecycle("followed")
         on_event({"cmd": CMD_ENJOY})
+        assert "brew_done" not in _fired(ent)
+        bus["xbloom_brew_completed"](
+            MagicMock(data={"outcome": "confirmed", "recipe_name": "Sencha", "is_tea": True})
+        )
         assert ent._trigger_event.call_args_list[-1].args == (
             "brew_done", {"recipe_name": "Sencha", "duration_s": None, "is_tea": True})
 
@@ -111,7 +113,8 @@ async def test_a_stopped_tea_leaves_the_next_slot_brew_a_coffee():
         bus["xbloom_brew_started"](MagicMock(data={"recipe_name": "Sencha", "is_tea": True}))
         on_lifecycle("ended")
         on_event({"cmd": CMD_ENJOY})
-        assert "is_tea" not in ent._trigger_event.call_args_list[-1].args[1]
+        assert ent._trigger_event.call_args_list[-1].args == (
+            "brew_done", {"recipe_name": "", "duration_s": None})
 
 
 @pytest.mark.asyncio
@@ -215,3 +218,17 @@ async def test_a_brew_started_at_the_machine_finishes_on_its_done_screen():
         assert _fired(ent).count("brew_done") == 1
         on_event({"cmd": CMD_ENJOY})   # heard late: still one finish
         assert _fired(ent).count("brew_done") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_followed_brew_is_finished_by_its_completion_with_what_that_knows():
+    async with _entity() as (ent, bus, on_event, on_lifecycle):
+        on_event({"cmd": 40502})
+        on_lifecycle("followed")
+        on_event({"cmd": CMD_ENJOY})
+        assert "brew_done" not in _fired(ent)
+        event = MagicMock()
+        event.data = {"outcome": "confirmed", "recipe_name": "K", "focus": {"text": "Plum"}}
+        bus["xbloom_brew_completed"](event)
+    assert _fired(ent).count("brew_done") == 1
+    assert ent._trigger_event.call_args.args[1]["focus"] == "Plum"

@@ -17,6 +17,7 @@ from __future__ import annotations
 from homeassistant.util import dt as dt_util
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -29,6 +30,8 @@ from .models import TASTE_SCALES, REVIEW_REASONS, SELECTABLE, Bean, Brew, Review
 from .stats import moment
 from ..const import DOMAIN
 from .store import StoreRefused, UnknownBrew, CoffeeLabStore, UnknownBean, _check_changes
+
+_LOGGER = logging.getLogger(__name__)
 
 API = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
@@ -58,7 +61,7 @@ BREW_FIELDS = {
 # Notion's option names for the store-neutral values, both ways.
 STATUS = {"unopened": "Unopened", "open": "Open", "finished": "Finished", "archived": "Archived"}
 TRACKING = {True: "Tracked", False: "Untracked"}
-OUTCOME = {"confirmed": "Confirmed", "presumed": "Presumed"}
+OUTCOME = {"confirmed": "Confirmed", "presumed": "Presumed", "stopped": "Stopped"}
 # Cup labels from spec, onto the dripper options the database has used.
 DRIPPER = {"xPod": "XPod", "Omni dripper": "Omni", "Other": "Other", "Tea": "Tea"}
 # A brew with no brewer is written as Other, and Other reads back as none.
@@ -67,7 +70,11 @@ OTHER = "Other"
 SETTINGS = {
     "grind": "Grind", "ratio": "Ratio", "temperature_c": "Temperature C",
     "flow_rate": "Flow Rate", "duration_s": "Total Time sec",
+    "first_pour_c": "First Pour C",
 }
+# Added to the database by the first brew that has one. A brew is recorded
+# without it when the column cannot be added or written.
+FIRST_POUR_COLUMN = SETTINGS["first_pour_c"]
 
 # How a brew was, onto the Brews database's columns. None of them is needed
 # to set Coffee Lab up: a column a database lacks is added the first time a
@@ -301,7 +308,10 @@ def brew_from_page(page: dict) -> Brew:
         water_ml=_number(props.get("Water g")),
         dripper={v: k for k, v in DRIPPER.items()}.get(dripper or "", dripper),
         recipe=_plain(props.get("Recipe")) or None,
-        outcome={v: k for k, v in OUTCOME.items()}.get(_select(props.get("Outcome")) or ""),
+        # A brew stopped before Outcome said so is told by its review reason,
+        # which stays when Needs Review is unticked.
+        outcome={v: k for k, v in OUTCOME.items()}.get(_select(props.get("Outcome")) or "") or (
+            "stopped" if _select(props.get("Review Reason")) == "stopped_after_grinding" else None),
         settings={k: v for k, v in settings.items() if v is not None},
         run_id=_plain(props.get("Run ID")) or None,
         review=(
@@ -521,6 +531,9 @@ class NotionStore(CoffeeLabStore):
                 ) from err
             raise fail("notion_failed", error=str(err)) from err
 
+    async def _async_schema(self, database_id: str) -> dict[str, Any]:
+        return (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
+
     async def _ensure_columns(self, database_id: str, props: dict[str, Any]) -> None:
         """Add the number, text, date and link columns `props` writes that the database lacks.
 
@@ -531,10 +544,13 @@ class NotionStore(CoffeeLabStore):
             for kind in ("number", "rich_text", "date", "url") if kind in value
         }
         async with self._schema_lock:
-            if self._columns.get(database_id) is None:
-                schema = (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
-                self._columns[database_id] = {n: (p or {}).get("type") for n, p in schema.items()}
-            columns = self._columns[database_id]
+            columns = self._columns.get(database_id)
+            if columns is None or any(n not in columns for n in kinds):
+                # Read afresh before adding: a column added in Notion since,
+                # as another type, would be turned into this one.
+                columns = {n: (p or {}).get("type")
+                           for n, p in (await self._async_schema(database_id)).items()}
+                self._columns[database_id] = columns
             for name, kind in kinds.items():
                 _same_type(name, columns.get(name), kind)
             missing = {n: k for n, k in kinds.items() if n not in columns}
@@ -561,8 +577,11 @@ class NotionStore(CoffeeLabStore):
         if not wanted:
             return
         async with self._schema_lock:
-            if not all((database_id, n) in self._options for n in wanted):
-                schema = (await self._call("GET", f"/databases/{database_id}")).get("properties") or {}
+            if any(values - self._options.get((database_id, n), set())
+                   for n, (_, values) in wanted.items()):
+                # Read afresh before adding: Notion removes an option the new
+                # list leaves out, from the column and from every row.
+                schema = await self._async_schema(database_id)
                 for name, (kind, _) in wanted.items():
                     _same_type(name, (schema.get(name) or {}).get("type"), kind)
                     options = ((schema.get(name) or {}).get(kind) or {}).get("options") or []
@@ -706,7 +725,24 @@ class NotionStore(CoffeeLabStore):
     async def async_create_brew(self, brew: Brew) -> Brew:
         props = brew_properties(brew)
         await self._ensure_options(self._db.brews, props)
-        page = await self._call("POST", "/pages", {
-            "parent": {"database_id": self._db.brews}, "properties": props,
-        })
+
+        async def _create() -> dict:
+            return await self._call("POST", "/pages", {
+                "parent": {"database_id": self._db.brews}, "properties": props,
+            })
+
+        first_pour = props.get(FIRST_POUR_COLUMN)
+        if first_pour is None:
+            page = await _create()
+        else:
+            try:
+                await self._ensure_columns(self._db.brews, {FIRST_POUR_COLUMN: first_pour})
+                page = await _create()
+            except StoreRefused as err:
+                # Another type, no permission, or a column deleted since: read
+                # the database afresh next time, and keep the brew.
+                self._columns.pop(self._db.brews, None)
+                del props[FIRST_POUR_COLUMN]
+                page = await _create()
+                _LOGGER.warning("Coffee Lab: brew recorded without %s: %s", FIRST_POUR_COLUMN, err)
         return replace(brew, id=str(page.get("id", "")), recorded_at=str(page.get("created_time") or brew.recorded_at))

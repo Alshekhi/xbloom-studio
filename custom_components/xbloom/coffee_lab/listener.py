@@ -18,7 +18,7 @@ from .lab import CoffeeLab
 _LOGGER = logging.getLogger(__name__)
 
 # What the completion says the machine was told, kept on the brew record.
-SETTINGS = ("grind", "ratio", "water_ml", "temperature_c", "flow_rate", "duration_s")
+SETTINGS = ("grind", "ratio", "water_ml", "temperature_c", "first_pour_c", "flow_rate", "duration_s")
 
 
 def async_count_completed_brews(hass: HomeAssistant, lab: CoffeeLab) -> Callable[[], None]:

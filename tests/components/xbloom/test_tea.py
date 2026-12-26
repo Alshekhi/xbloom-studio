@@ -7,6 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from xbloom.recipe_validate import normalize_recipe
 
+from custom_components.xbloom import prepare as prep
 from custom_components.xbloom.ble_entities import CMD_BLOOM
 
 from . import test_brew_completion_contract as contract
@@ -45,6 +46,37 @@ async def _start(recipe, data, brew=None):
 async def test_a_tea_brews_as_saved_whatever_coffee_overrides_ask():
     _, sent = await _start(_tea(), {"use_preground": False, "dose": 15, "ratio": 16})
     assert sent == _tea()
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("tea", [True, False])
+async def test_prepare_brew_only_moves_coffee_controls_for_coffee(named, tea):
+    hass, entry = _make_hass(), _Entry()
+    handlers = await _setup_and_get_handlers(hass, entry)
+    recipe = _tea() if tea else contract._RECIPE
+    entry.runtime_data.coordinator.data = [recipe]
+    entry.runtime_data.preparer.async_prepare_now = AsyncMock()
+    picked = MagicMock(attributes=recipe)
+    states = {prep.USE_GRINDER: MagicMock(state="on")}
+    if not named:
+        states[prep.RECIPE] = picked
+    hass.states.get = states.get
+
+    async def select(domain, service, data, **kwargs):
+        if domain == "select":
+            states[prep.RECIPE] = picked
+
+    hass.services.async_call = AsyncMock(side_effect=select)
+    data = {"dose": 15, "ratio": 16, "grind_size": 55, "use_preground": True, "temperature": 90}
+    if named:
+        data["recipe_name"] = recipe["name"]
+    await handlers["prepare_brew"](MagicMock(data=data))
+    changed = [c.args[2]["entity_id"] for c in hass.services.async_call.await_args_list]
+    expected = [prep.RECIPE] if named else []
+    if not tea:
+        expected.extend([prep.USE_GRINDER, prep.DOSE, prep.RATIO, prep.GRIND])
+    assert changed == [*expected, prep.TEMPERATURE]
+    entry.runtime_data.preparer.async_prepare_now.assert_awaited_once()
 
 
 async def test_a_tea_whose_water_cannot_be_sent_is_refused_before_brewing():
@@ -107,13 +139,14 @@ async def test_a_coffee_stopped_after_pouring_used_its_coffee():
     assert told == [True]
 
 
-@pytest.mark.parametrize("service, stored", [
-    ("add_recipe", "async_add_recipe"), ("update_recipe", "async_replace_recipe")])
-async def test_a_tea_is_stored_by_the_tea_rules(mock_config_entry, service, stored):
+@pytest.mark.parametrize("service, stored, options", [
+    ("add_recipe", "async_add_recipe", {"replace": True}),
+    ("update_recipe", "async_replace_recipe", {})])
+async def test_a_tea_is_stored_by_the_tea_rules(mock_config_entry, service, stored, options):
     handlers, coordinator = await _handlers(mock_config_entry)
-    res = await handlers[service](MagicMock(data={"recipe_json": json.dumps(_tea())}))
+    res = await handlers[service](MagicMock(data={"recipe_json": json.dumps(_tea()), **options}))
     assert res["ok"] is True
-    getattr(coordinator, stored).assert_awaited_once_with(normalize_recipe(_tea()))
+    getattr(coordinator, stored).assert_awaited_once_with(normalize_recipe(_tea()), **options)
 
 
 async def test_add_and_update_refuse_a_tea_outside_the_rules(mock_config_entry):

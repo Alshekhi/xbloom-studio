@@ -4,7 +4,7 @@
 
 Picking a recipe in the **Recipe** select sends it to the machine straight away,
 with the settings on the brew customizer (**Brew Dose**, **Brew Ratio**, **Brew
-Grind Size**, **Use Grinder**). With Coffee Lab on, a bag has to be picked too.
+Grind Size**, **First Pour Temperature**, **Use Grinder**). With Coffee Lab on, a bag has to be picked too.
 Connect is turned on for this if it is off.
 
 Changing a setting sends the recipe again with the new values. A change made
@@ -91,10 +91,10 @@ readings keep arriving and the brew starts without reconnecting.
 ## From an automation or a script
 
 `xbloom.prepare_brew` makes the same picks the dashboard does — a recipe, and
-optionally `dose`, `ratio`, `grind_size`, `use_preground`, and with Coffee Lab
-on `bean_id` or `unattributed` — and sends them. With `wait` on (the default)
-it answers once the machine has accepted the recipe, or raises why not. A
-tea ignores dose, ratio and grind.
+optionally `dose`, `ratio`, `grind_size`, `temperature`, `use_preground`, and with
+Coffee Lab on `bean_id` or `unattributed` — and sends them. With `wait` on (the default)
+it answers once the machine has accepted the recipe, or raises why not.
+A tea ignores `dose`, `ratio`, `grind_size` and `use_preground`.
 Pre-ground coffee asked for here applies to this brew only. A later
 `xbloom.start_brew` for the same recipe and settings then sends only the
 start. `xbloom.cancel_preparation` does what the Cancel Preparation button

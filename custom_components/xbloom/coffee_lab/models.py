@@ -47,6 +47,21 @@ TASTE_SCALES: dict[str, tuple[str, ...]] = {
 TASTE_NOTES = ("hot_notes", "warm_notes", "cool_notes", "overall_notes", "finish")
 
 
+def brewed_temperature(settings: dict[str, Any]) -> float | None:
+    """The first pour's temperature, as a brew's settings hold it.
+
+    Records from before it was kept have only the one all pours shared, or
+    none when they differed.
+    """
+    value = settings.get("first_pour_c")
+    if value is None:
+        value = settings.get("temperature_c")
+    try:
+        return round(float(value), 1)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class Bean:
     """A physical purchased bag.
@@ -134,7 +149,7 @@ class Brew:
     outcome: str | None = None
     run_id: str | None = None
     # What the machine was told for this brew — grind, ratio, temperature_c,
-    # flow_rate, duration_s — only what the completion carried.
+    # first_pour_c, flow_rate, duration_s — only what the completion carried.
     settings: dict[str, Any] = field(default_factory=dict)
     review: Review | None = None
     # How it was, when someone said: the verdict as VERDICTS' number, the

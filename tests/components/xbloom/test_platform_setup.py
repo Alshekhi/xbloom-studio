@@ -136,12 +136,13 @@ async def test_text_platform_registers_its_two_boxes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_number_platform_registers_all_eight_sliders() -> None:
+async def test_number_platform_registers_every_slider() -> None:
     ids = _ids(await _added(number_platform))
     assert {
         "xbloom_grind_size", "xbloom_grind_speed", "xbloom_brew_volume",
         "xbloom_brew_temperature", "xbloom_brew_flow_rate",
         "xbloom_brew_grind", "xbloom_brew_ratio", "xbloom_brew_dose",
+        "xbloom_first_pour_temperature",
     } <= ids
 
 

@@ -6,6 +6,10 @@ the entities are named `number.xbloom_studio_…` — so every pour fell back to
 """
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from homeassistant.exceptions import ServiceValidationError
+
 from xbloom import ble
 
 from .test_brew_completion_contract import _Entry, _make_hass, _setup_and_get_handlers
@@ -77,5 +81,6 @@ async def test_the_temperature_ends_are_sent_as_the_machine_reads_them():
 
 
 async def test_a_volume_the_machine_cannot_stop_at_is_not_sent():
-    sent = await _pour({**_BREWER, "number.xbloom_studio_brew_volume": "0.0"})
-    assert sent == []
+    with pytest.raises(ServiceValidationError) as err:
+        await _pour({**_BREWER, "number.xbloom_studio_brew_volume": "0.0"})
+    assert err.value.translation_key == "pour_refused"

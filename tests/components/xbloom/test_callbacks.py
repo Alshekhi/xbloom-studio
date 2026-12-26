@@ -1,11 +1,12 @@
 """Brew callbacks: signed to the spec, one per brew, facts only."""
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from custom_components.xbloom.callbacks import (
-    Callbacks, Target, headers_for, signature, target_problem,
+    Callbacks, Message, Target, deliver, headers_for, signature, target_problem,
 )
 
 SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
@@ -67,8 +68,9 @@ def _event(name, **data):
 
 def _sent(callbacks):
     out = []
-    while not callbacks._queue.empty():
-        out.append(callbacks._queue.get_nowait())
+    for queue in callbacks._queues.values():
+        while not queue.empty():
+            out.append(queue.get_nowait())
     return out
 
 
@@ -231,3 +233,62 @@ def test_water_short_and_paused_reach_every_callback():
         ("water", "water_low"), ("water", "water_paused"), ("water", "water_refilled")]
     assert sent[0]["water_short_ml"] == 118
     assert sent[1]["water_needed_ml"] == 105
+
+
+async def _run(callbacks):
+    worker = asyncio.ensure_future(callbacks.async_run())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    worker.cancel()
+
+
+def _two(send):
+    return Callbacks(MagicMock(), {n: Target(n, "https://x.invalid", SECRET) for n in ("one", "two")}, send)
+
+
+async def test_a_message_that_cannot_be_sent_does_not_end_the_rest():
+    sent = []
+
+    async def send(target, message):
+        if message.payload["data"]["run_id"] == "r1":
+            raise TypeError("Object of type date is not JSON serializable")
+        sent.append(message.payload["data"]["run_id"])
+
+    callbacks = _two(send)
+    for run in ("r1", "r2"):
+        callbacks.arm(run, "one", None, progress=False)
+        callbacks.on_event(_event("xbloom_brew_failed", run_id=run, reason="no_water"))
+    await _run(callbacks)
+    assert sent == ["r2"]
+
+
+async def test_a_target_that_is_down_holds_up_no_other():
+    sent = []
+
+    async def send(target, message):
+        if target.name == "one":
+            await asyncio.Event().wait()
+        sent.append(target.name)
+
+    callbacks = _two(send)
+    for run, name in (("r1", "one"), ("r2", "two")):
+        callbacks.arm(run, name, None, progress=False)
+        callbacks.on_event(_event("xbloom_brew_failed", run_id=run, reason="no_water"))
+    await _run(callbacks)
+    assert sent == ["two"]
+
+
+async def test_a_redirect_is_refused_not_followed():
+    asked = []
+
+    class Session:
+        def post(self, url, **options):
+            asked.append(options["allow_redirects"])
+            answer = MagicMock()
+            answer.__aenter__ = AsyncMock(return_value=SimpleNamespace(status=307))
+            answer.__aexit__ = AsyncMock(return_value=False)
+            return answer
+
+    message = Message("one", {"type": "xbloom.brew.failed"})
+    assert await deliver(Session(), Target("one", "https://x.invalid", SECRET), message) is False
+    assert asked == [False]

@@ -34,7 +34,6 @@ import logging
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -48,22 +47,49 @@ from .const import (
     DOMAIN,
 )
 from .storage import (
+    CHANGED_SIGNED_OUT,
     CLOUD_KEPT,
     CLOUD_NONE,
     CLOUD_REMOVED,
     XBloomRecipeArchive,
     XBloomRecipeStore,
+    changed_here,
+    own_copy,
 )
 from .tool_common import fail, refuse
 from xbloom.cloud import (
     XBloomAuthError,
     XBloomCloudClient,
     XBloomCloudSession,
+    recipe_to_cloud_body,
 )
 from xbloom.exceptions import XBloomAPIError
 
 _LOGGER = logging.getLogger(__name__)
 
+
+
+# What a cloud call raises when no usable answer came. The last three are an
+# answer that is not what the library expected: a page instead of JSON, or null.
+CLOUD_UNUSABLE = (
+    XBloomAPIError, aiohttp.ClientError, TimeoutError, ValueError, TypeError, AttributeError,
+)
+
+# What tells two recipes apart in the cloud: not when they were made, nor how
+# and where the app shows them.
+_NOT_THE_RECIPE = {
+    "createTimeStamp", "theColor", "theSubsetId", "subSetType", "appPlace", "isShortcuts",
+    "adaptedModel",
+}
+
+
+def _as_uploaded(recipe: dict) -> dict | None:
+    """What the cloud holds of a recipe, to compare; None when it cannot be written so."""
+    try:
+        body = recipe_to_cloud_body(recipe)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    return {k: v for k, v in body.items() if k not in _NOT_THE_RECIPE}
 
 
 # The session call behind each of the app's Recipes tab lists.
@@ -150,10 +176,7 @@ class XBloomCoordinator(DataUpdateCoordinator):
 
     def _start_reauth(self) -> None:
         """Ask HA to open the reauth flow (user must log in again)."""
-        _LOGGER.warning(
-            "xbloom cloud: session needs re-authentication for %s",
-            self.cloud_email,
-        )
+        _LOGGER.warning("xbloom cloud: the sign-in has expired")
         self.config_entry.async_start_reauth(self.hass)
 
     # ------------------------------------------------------------------ #
@@ -176,11 +199,15 @@ class XBloomCoordinator(DataUpdateCoordinator):
             return await self.store.async_load()
         try:
             recipes = await session.list_recipes()
-        except XBloomAuthError as err:
+        except XBloomAuthError:
             # Token invalid/expired and we can't refresh (no stored password, or
-            # the credentials themselves are no longer valid). Prompt re-login.
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except (XBloomAPIError, aiohttp.ClientError) as err:
+            # the credentials themselves are no longer valid). Ask for a login,
+            # and carry on with the copy kept here: raised from the first
+            # refresh, it kept the whole integration from loading, brewing
+            # included.
+            self._start_reauth()
+            return await self.store.async_load()
+        except CLOUD_UNUSABLE as err:
             _LOGGER.warning(
                 "xbloom cloud: recipe list failed (%s) — serving last cached copy",
                 err,
@@ -210,6 +237,8 @@ class XBloomCoordinator(DataUpdateCoordinator):
             raise fail("cloud_failed", reason=str(err)) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise fail("cloud_unreachable") from err
+        except CLOUD_UNUSABLE as err:
+            raise fail("cloud_failed", reason=str(err)) from err
 
     async def _refresh_after_recipe_write(self) -> None:
         """Refresh the recipe list now, not after the debounce.
@@ -237,14 +266,24 @@ class XBloomCoordinator(DataUpdateCoordinator):
             return None
         return await self._cloud_op(getattr(session, ACCOUNT_CALLS[kind])())
 
-    async def async_add_recipe(self, recipe: dict) -> None:
-        """Add a recipe and refresh subscribers."""
+    async def async_add_recipe(self, recipe: dict, *, replace: bool = False) -> str:
+        """Add a recipe and refresh subscribers; returns its name as saved.
+
+        Signed out, a name already in use gets a number, unless `replace`.
+        """
         session = self._session()
         if session is not None:
             await self._cloud_op(session.create_recipe(recipe))
+            name = recipe["name"]
         else:
-            await self.store.async_add(recipe)
+            # An archived recipe's id is hidden from the library, so a new one
+            # must not take it.
+            await self.archive.async_load()
+            saved = await self.store.async_add(
+                recipe, replace=replace, taken_ids=self.archive.ids())
+            name = saved["name"]
         await self._refresh_after_recipe_write()
+        return name
 
     async def async_remove_recipe(self, name: str) -> bool:
         """Remove a recipe by name and refresh subscribers."""
@@ -277,7 +316,7 @@ class XBloomCoordinator(DataUpdateCoordinator):
                 await self._cloud_op(session.create_recipe(recipe))
             await self._refresh_after_recipe_write()
             return
-        await self.store.async_replace(recipe)
+        await self.store.async_replace(changed_here(recipe))
         await self._refresh_after_recipe_write()
 
     # ------------------------------------------------------------------ #
@@ -392,12 +431,38 @@ class XBloomCoordinator(DataUpdateCoordinator):
         mirror from a previous session (a log-out/log-in round trip), not a
         genuinely-local recipe — uploading it would duplicate it. A hand-made
         local recipe (``local-…`` id) or a share-import (a foreign id) won't
-        match any cloud id, so it's correctly treated as local.
+        match any cloud id, so it's correctly treated as local — unless the
+        cloud holds the very same recipe under its own id: one uploaded by a
+        sign-in that lost the answer.
         """
         cloud = await self._cloud.list_recipes(member_id, token)
         cloud_ids = {str(r.get("id")) for r in cloud}
-        local = await self.store.async_load()
-        return [r for r in local if str(r.get("id") or "") not in cloud_ids]
+        held = [_as_uploaded(r) for r in cloud]
+        return [
+            r for r in await self.store.async_load()
+            if (str(r.get("id") or "") not in cloud_ids or r.get(CHANGED_SIGNED_OUT))
+            and ((body := _as_uploaded(r)) is None or body not in held)
+        ]
+
+    async def _upload_local(self, member_id: int, token: str, refused: list[str]) -> None:
+        in_cloud = {str(r.get("id")) for r in await self._cloud.list_recipes(member_id, token)}
+        for recipe in await self.async_local_only_recipes(member_id, token):
+            try:
+                if str(recipe.get("id")) in in_cloud:
+                    await self._cloud.update_recipe(member_id, token, str(recipe["id"]), recipe)
+                else:
+                    await self._cloud.create_recipe(member_id, token, recipe)
+            except (XBloomAuthError, ValueError):
+                raise  # a sign-in or an answer that failed, not this recipe
+            except XBloomAPIError as err:
+                _LOGGER.warning(
+                    "xbloom cloud: uploading local recipe %r failed, so it was archived: %s",
+                    recipe.get("name"), err,
+                )
+                await self.archive.async_add(
+                    own_copy(recipe), dt_util.utcnow().isoformat(), CLOUD_NONE)
+                refused.append(str(recipe.get("name")))
+            await self.store.async_delete(recipe["id"])
 
     async def async_finalize_login(
         self,
@@ -408,31 +473,37 @@ class XBloomCoordinator(DataUpdateCoordinator):
         token: str,
         remember: bool,
         upload_local: bool,
-    ) -> None:
+    ) -> list[str]:
         """Persist credentials and reconcile the pre-existing local library.
 
         ``upload_local`` True pushes the genuinely-local recipes (those not
         already in the cloud — see :meth:`async_local_only_recipes`) up to the
-        cloud; False discards the local library. Either way the local ``Store``
-        is cleared — the subsequent refresh repopulates it as a mirror of the
-        cloud, which becomes the single source of truth. Uploading only the
-        local-only set avoids duplicating a cached mirror on a re-login.
+        cloud; False discards the local library. The refresh after it fills the
+        local ``Store`` with a mirror of the cloud, which becomes the single
+        source of truth. Uploading only the local-only set avoids duplicating a
+        cached mirror on a re-login.
+
+        Each recipe leaves the local library once its own upload has landed, so
+        a connection lost part-way (raised, with the login not kept) loses
+        nothing and a second try repeats nothing. One the cloud refuses is
+        archived; returns the names of those.
         """
+        refused: list[str] = []
         if upload_local:
-            for recipe in await self.async_local_only_recipes(member_id, token):
-                try:
-                    await self._cloud.create_recipe(member_id, token, recipe)
-                except XBloomAPIError as err:
-                    _LOGGER.warning(
-                        "xbloom cloud: uploading local recipe %r failed: %s",
-                        recipe.get("name"), err,
-                    )
+            try:
+                await self._upload_local(member_id, token, refused)
+            except BaseException:
+                # The library shown must not keep what has left the store:
+                # edited there, it would be uploaded a second time.
+                await self._refresh_after_recipe_write()
+                raise
         await self.store.async_replace_all([])
         self._save_creds(self._build_creds(
             email=email, password=password, member_id=member_id,
             token=token, remember=remember,
         ))
         await self.async_request_refresh()
+        return refused
 
     async def async_apply_reauth(
         self, *, email: str, password: str, member_id: int, token: str,

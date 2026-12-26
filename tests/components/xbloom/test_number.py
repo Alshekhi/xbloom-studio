@@ -30,6 +30,7 @@ from custom_components.xbloom.number import (
     XBloomBrewRatioNumber,
     XBloomBrewTemperatureNumber,
     XBloomBrewVolumeNumber,
+    XBloomFirstPourTemperatureNumber,
     XBloomGrindSizeNumber,
     XBloomGrindSpeedNumber,
 )
@@ -39,6 +40,7 @@ ALL_NUMBERS = [
     XBloomGrindSizeNumber, XBloomGrindSpeedNumber, XBloomBrewVolumeNumber,
     XBloomBrewTemperatureNumber, XBloomBrewFlowRateNumber,
     XBloomBrewGrindNumber, XBloomBrewRatioNumber, XBloomBrewDoseNumber,
+    XBloomFirstPourTemperatureNumber,
 ]
 
 
@@ -368,3 +370,46 @@ def test_the_taste_goes_back_to_balanced_and_the_slider_is_told() -> None:
         prepare.reset_taste(MagicMock(), entry)
     assert entry.runtime_data.taste == "balanced"
     assert sent.call_count == 1, "told once; balanced already says nothing"
+
+
+# --------------------------------------------------------------------------- #
+# First Pour Temperature                                                      #
+# --------------------------------------------------------------------------- #
+def _pours(*temps):
+    return {"pours": [{"volume_ml": 50, "temperature_c": t} for t in temps]}
+
+
+@pytest.mark.parametrize("saved, shown", [
+    (93, 93), (20, 39), (98, 96), (92.4, 92), (30, 40), (97, 95),
+])
+def test_first_pour_temperature_stands_at_the_recipes_first_pour(saved, shown):
+    entity = _make(XBloomFirstPourTemperatureNumber, recipe_attrs=_pours(saved, 85))
+    entity._seed_from_recipe()
+    assert entity.native_value == shown
+    # Untouched, the brew's pours are the recipe's, whatever they are.
+    assert entity.extra_state_attributes == {"pour_temperatures_c": [saved, 85]}
+
+
+async def test_first_pour_temperature_shows_every_pour_as_moved():
+    entity = _make(XBloomFirstPourTemperatureNumber, recipe_attrs=_pours(93, 93, 85))
+    entity._seed_from_recipe()
+    await entity.async_set_native_value(90)
+    assert entity.extra_state_attributes == {"pour_temperatures_c": [90, 90, 82]}
+    await entity.async_set_native_value(96)
+    assert entity.extra_state_attributes == {"pour_temperatures_c": [98, 98, 98]}
+
+
+async def test_first_pour_temperature_asked_for_where_the_slider_already_stands():
+    # 97 has no setting, so the slider stands at 95; asking for 95 is a change.
+    entity = _make(XBloomFirstPourTemperatureNumber, recipe_attrs=_pours(97, 85))
+    entity._seed_from_recipe()
+    await entity.async_set_native_value(95)
+    assert entity.extra_state_attributes == {"pour_temperatures_c": [95, 83]}
+    entity._seed_from_recipe()   # another recipe, or this one again, starts afresh
+    assert entity.extra_state_attributes == {"pour_temperatures_c": [97, 85]}
+
+
+def test_first_pour_temperature_without_a_recipe():
+    entity = _make(XBloomFirstPourTemperatureNumber)
+    entity._seed_from_recipe()
+    assert entity.extra_state_attributes == {"pour_temperatures_c": []}

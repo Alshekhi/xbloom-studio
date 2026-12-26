@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..coffee_lab.models import Bean, Brew
+from ..coffee_lab.models import Bean, Brew, brewed_temperature
 from .content import Content
 
 # The settings compared with the last cup, in the order a sentence names them.
@@ -34,6 +34,10 @@ def _number(value: Any) -> float | None:
         return round(float(value), 2)
     except (TypeError, ValueError):
         return None
+
+
+def _setting(settings: dict[str, Any], key: str) -> float | None:
+    return brewed_temperature(settings) if key == "temperature_c" else _number(settings.get(key))
 
 
 @dataclass(frozen=True)
@@ -72,7 +76,7 @@ def decide(
     last = pair[0]
     changes: dict[str, tuple[float, float]] = {}
     for key in COMPARED:
-        before, now = _number((last.settings or {}).get(key)), _number(settings.get(key))
+        before, now = _setting(last.settings or {}, key), _setting(settings, key)
         if before is not None and now is not None and before != now:
             changes[key] = (before, now)
     if changes:

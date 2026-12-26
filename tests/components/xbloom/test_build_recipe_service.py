@@ -36,7 +36,7 @@ async def _handlers(entry) -> dict:
         mk.return_value = AsyncMock()
         coord = MagicMock()
         coord.async_config_entry_first_refresh = AsyncMock()
-        coord.async_add_recipe = AsyncMock()
+        coord.async_add_recipe = AsyncMock(side_effect=lambda recipe, **_kw: recipe["name"])
         coord.async_replace_recipe = AsyncMock()
         coord.data = []
         mc.return_value = coord

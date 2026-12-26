@@ -1,6 +1,6 @@
 """Versions of a recipe with a bag: what was changed, how each was, what next.
 
-A version is a recipe brewed with a bag at a grind and ratio
+A version is a recipe brewed with a bag at a grind, ratio and temperature
 (`coffee_lab.lab.brew_version`); the dose is how much is made, not a version. The brew record holds every version tried
 and the verdicts given, so from it come:
 
@@ -28,11 +28,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .coffee_lab.lab import CoffeeLab, brew_version, normalize_ratio
+from .coffee_lab.lab import CoffeeLab, brew_version
 from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.models import VERDICT_OF, Brew
+from .coffee_lab.stats import made_coffee
 from .const import DOMAIN, SIGNAL_COFFEE_LAB_UPDATED
-from .tool_common import fail
+from .tool_common import fail, snapped_ratio
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,16 +99,22 @@ def _same_pair(brew: Brew, recipe: str, bean_ids: Collection[str]) -> bool:
     return brew.bean_id in bean_ids and (brew.recipe or "").casefold() == recipe.casefold()
 
 
-def versions_of(brews: list[Brew], recipe: str, bean_id: str) -> list[dict[str, Any]]:
+def versions_of(
+    brews: list[Brew], recipe: str, bean_id: str, own_temperature: float | None = None,
+) -> list[dict[str, Any]]:
     """Each rated version of a recipe with a bag, with its latest verdict.
 
     Newest first. A version brewed often keeps the verdict it was last given.
+    A record from before temperatures were kept was brewed at the recipe's
+    own, `own_temperature` (`coffee_lab.lab.same_version`).
     """
     seen: dict[tuple, dict[str, Any]] = {}
     for brew in brews:  # newest first, as every store returns them
         if brew.rating is None or not _same_pair(brew, recipe, {bean_id}):
             continue
         version = brew_version(brew.settings)
+        if own_temperature is not None:
+            version.setdefault("temperature", own_temperature)
         key = tuple(version.values())
         if key in seen:
             seen[key]["brews"] += 1
@@ -130,6 +137,8 @@ def pending_change(
         if not _same_pair(brew, recipe, bean_ids):
             continue
         if not brew.next_change:
+            if not made_coffee(brew):
+                continue  # stopped once ground: no cup has followed the change
             return None
         return {
             "text": brew.next_change,
@@ -204,7 +213,7 @@ class VersionDesk:
 
     async def async_keep_version(self, *, as_new: bool) -> str:
         """Keep the version rated Again: as the recipe itself, or as a new one."""
-        from xbloom.brew_scale import scale_recipe
+        from xbloom.brew_scale import scale_recipe, with_first_pour_temperature
 
         keep = self._lab.version_to_keep
         if keep is None:
@@ -217,15 +226,19 @@ class VersionDesk:
         version = keep["version"]
         scaled = scale_recipe(
             saved,
-            # The recipe's own dose: a version is its grind and ratio.
+            # The recipe's own dose: a version is not how much was made.
             dose_g=float(saved["dose_g"]),
-            ratio=float(version["ratio"] or normalize_ratio(saved)),
+            ratio=float(version["ratio"] or snapped_ratio(saved)),
             grind_size=int(version["grind"] or saved.get("grinder_size") or 0),
         )
+        temperature = next(
+            (c["value"] for c in keep["changes"] if c["setting"] == "temperature"), None)
+        if temperature is not None:
+            scaled = with_first_pour_temperature(scaled, temperature)
         if as_new:
             scaled.pop("id", None)
             scaled["name"] = f"{keep['recipe']} ({keep['label']})"
-            await self._coordinator.async_add_recipe(scaled)
+            scaled["name"] = await self._coordinator.async_add_recipe(scaled)
         else:
             await self._coordinator.async_replace_recipe(scaled)
         await self._lab.async_clear_version_to_keep()

@@ -53,8 +53,8 @@ ACTIONS: dict[str, Spec] = {
         "next_change, such as \"grind 52\", or issue — what was wrong: sour, bitter, "
         "weak (too weak) or strong (too strong), none for nothing — which sets the "
         "next change itself and answers with it. Only what they said; never fill one in. "
-        "The oldest of rating_questions unless brew_id; a question's answer is kept "
-        "on all its cups. Mention open questions at most once, and only while "
+        "With several rating_questions open, ask the person which cup and give its "
+        "brew_id; a question's answer is kept on all its cups. Mention open questions at most once, and only while "
         "already talking about coffee",
     ),
     "todays_cup": Spec(

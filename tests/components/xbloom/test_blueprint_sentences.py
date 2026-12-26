@@ -34,6 +34,16 @@ def test_a_refusal_with_no_recipe_or_amount_still_reads_whole(lang, expected):
 
 
 @pytest.mark.parametrize("lang, expected", [
+    ("ar", "تعذر تحضير Water test، ردت الآلة بخطأ"),
+    ("en", "Could not brew Water test: the machine answered with an error"),
+])
+def test_a_start_the_machine_answers_with_an_error_says_so(lang, expected):
+    said = render(BREW, bus_event("failed", reason="command_error", recipe_name="Water test"),
+                  inputs={"language": lang, **NAMED})
+    assert said["message"] == expected
+
+
+@pytest.mark.parametrize("lang, expected", [
     ("ar", "انتهى تحضير Kenya، واستغرق دقيقتين و52 ثانية. "
            "بقي نحو 140 مليلترًا من الماء، أضف ماءً قبل الكوب القادم"),
     ("en", "Finished preparing Kenya. It took 2 minutes and 52 seconds. "
@@ -197,3 +207,46 @@ def test_the_phone_is_told_which_drink_is_ready(is_tea, expected):
     [step] = [a for a in load(BREW)["action"] if "if" in a]
     template = step["then"][0]["data"]["message"]
     assert jinja2.Environment().from_string(template).render(context).strip() == expected
+
+
+@pytest.mark.parametrize("now, lang, expected", [
+    (90.0, "ar", "وصلت وصفة Kenya، الحرارة 90"),
+    (90.0, "en", "Kenya is ready on the machine: temperature 90"),
+    (20.0, "ar", "وصلت وصفة Kenya، الماء بحرارة الغرفة"),
+    (20.0, "en", "Kenya is ready on the machine: room temperature water"),
+    (98.0, "ar", "وصلت وصفة Kenya، الماء بدرجة الغليان"),
+    (98.0, "en", "Kenya is ready on the machine: boiling water"),
+])
+def test_a_changed_temperature_is_said_when_the_recipe_reaches_the_machine(now, lang, expected):
+    trigger = bus_event("prepared", recipe_name="Kenya",
+                        changes={"temperature": {"saved": 93.0, "now": now}})
+    trigger["event"]["event_type"] = "xbloom_recipe_prepared"
+    said = render("live_control_announce.yaml", trigger, inputs={"language": lang})
+    assert said["message"].strip() == expected
+
+
+@pytest.mark.parametrize("value, saved, lang, expected", [
+    (90.0, 93.0, "en", "Test Hot with Kenya, temperature 90 instead of 93"),
+    (90.0, 93.0, "ar", "Test Hot مع Kenya، بحرارة 90 بدل 93"),
+    (98.0, 93.0, "en", "Test Hot with Kenya, temperature BP instead of 93"),
+    (20.0, 98.0, "ar", "Test Hot مع Kenya، بحرارة الغرفة بدل الغليان"),
+])
+def test_the_rating_question_says_a_changed_temperature(value, saved, lang, expected):
+    brews = [{"brew_id": "b1", "recipe": "Test Hot", "bag": "Kenya", "focus": None,
+              "changes": [{"setting": "temperature", "value": value, "saved": saved}]}]
+    [coffee] = render("rating_ask.yaml", bus_event("due", brews=brews),
+                      inputs={"language": lang})["coffees"]
+    assert expected in coffee.values()
+
+
+@pytest.mark.parametrize("reason, lang, expected", [
+    (None, "en", "The machine never said the brew finished"),
+    ("connect_off", "en", "Connect was turned off, so the brew is no longer followed"),
+    ("connect_off", "ar", "توقفت متابعة التحضير لأن الاتصال أُغلق"),
+    ("stop_failed", "en", "The brew could not be cancelled. Check the machine"),
+    ("stop_failed", "ar", "تعذر إلغاء التحضير، تحقق من الآلة"),
+])
+def test_an_unknown_ending_says_why_it_is_unknown(reason, lang, expected):
+    data = {"recipe_name": "Kenya", **({"reason": reason} if reason else {})}
+    said = render(BREW, bus_event("timeout", **data), inputs={"language": lang, **NAMED})
+    assert said["message"] == expected

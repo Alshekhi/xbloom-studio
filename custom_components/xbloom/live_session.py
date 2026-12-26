@@ -16,6 +16,7 @@ Replaces the previous three separate mode switches.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Awaitable, Callable
@@ -229,6 +230,12 @@ class LiveSessionListener(XBloomModeListener):
         # by the link dropping or the idle timer. A brew over this session
         # then lets go of the machine instead of reconnecting to it.
         self.stopped_on_purpose = False
+        # Connected, subscribed to the machine's replies, handshake answered: only
+        # then can a command go over the session. It runs from the moment it
+        # starts connecting, seconds earlier.
+        self._ready = False
+        # Set once opening is over, whichever way it went.
+        self._settled = asyncio.Event()
         super().__init__(
             ble_device_resolver=ble_device_resolver,
             mode_name="connect",
@@ -243,11 +250,36 @@ class LiveSessionListener(XBloomModeListener):
 
     async def start(self) -> None:
         self.stopped_on_purpose = False
+        if not self.is_running:
+            self._ready = False
+            self._settled.clear()
         await super().start()
 
     async def stop(self) -> None:
         self.stopped_on_purpose = True
+        self._ready = False
+        self._settled.set()
         await super().stop()
+
+    @property
+    def is_ready(self) -> bool:
+        return self._ready and self.is_running
+
+    async def wait_ready(self, timeout: float) -> bool:
+        """Wait while the session is opening; whether it can carry a command.
+
+        One stopped or failed is waited out until it has ended: until then it
+        still counts as running, and may still have the link.
+        """
+        try:
+            async with asyncio.timeout(timeout):
+                await self._settled.wait()
+                task = self._task
+                if not self.is_ready and task is not None:
+                    await asyncio.wait({task})
+        except TimeoutError:
+            pass
+        return self.is_ready
 
     def _wrong_device(self, address: str) -> None:
         """The session's connect found another device at the saved address."""
@@ -285,6 +317,9 @@ class LiveSessionListener(XBloomModeListener):
         A session opened only to send a picked recipe says so, so the
         announcement of the recipe arriving need not follow two about
         connecting."""
+        if phase in ("ready", "failed", "auto_stopped"):
+            self._ready = phase == "ready"
+            self._settled.set()
         if phase in ("connecting", "ready") and self._opened_for_recipe():
             payload = {**payload, "for_recipe": True}
         if phase in ("failed", "auto_stopped") and self._following_brew():

@@ -181,17 +181,15 @@ async def test_manual_setup_accepts_a_valid_name() -> None:
 
 
 @pytest.mark.asyncio
-async def test_already_configured_machines_are_hidden_from_the_picker() -> None:
-    """Offering a machine you've already added is a dead end."""
-    existing = MagicMock()
-    existing.unique_id = "xbloom-ABC123"
-    flow = _make_flow(entries=[existing])
-    with patch.object(
-        cf, "async_discovered_service_info",
-        MagicMock(return_value=[_discovery(BLE_NAME), _discovery("XBLOOM ZZZ999")]),
-    ):
-        result = await flow.async_step_user()
-    assert result["description_placeholders"]["discovered_count"] == "1"
+async def test_a_second_machine_is_refused_however_it_is_found() -> None:
+    """Its entities and actions would collide with the first one's."""
+    flow = _make_flow(entries=[MagicMock(unique_id="xbloom-ZZZ999")])
+    for result in (await flow.async_step_user(), await flow.async_step_bluetooth(_discovery(BLE_NAME))):
+        assert (result["type"], result["reason"]) == ("abort", "single_instance_allowed")
+    # Both were on screen, and the other was confirmed first.
+    assert (await flow.async_step_confirm({}))["reason"] == "single_instance_allowed"
+    # A machine someone chose to ignore is not one set up.
+    flow._async_current_entries.assert_called_with(include_ignore=False)
 
 
 @pytest.mark.asyncio

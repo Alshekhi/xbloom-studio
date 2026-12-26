@@ -276,10 +276,14 @@ views:
         (c.value | float) | round(1) | string | replace(''.0'', '''') }} بدل {{ (c.saved | float) | round(1)
         | string | replace(''.0'', '''') }}{% elif c.setting == ''ratio'' %}بنسبة 1:{{ (c.value | float)
         | round(1) | string | replace(''.0'', '''') }} بدل 1:{{ (c.saved | float) | round(1) | string
-        | replace(''.0'', '''') }}{% else %}بجرعة {{ (c.value | float) | round(1) | string | replace(''.0'',
-        '''') }} غ بدل {{ (c.saved | float) | round(1) | string | replace(''.0'', '''') }} غ{% endif %}{%
-        if not loop.last %}، {% endif %}{% endfor %}{% endif %}.{% set f = state_attr(''sensor.xbloom_studio_brew_to_rate'',
-        ''focus'') %}{% if f %}
+        | replace(''.0'', '''') }}{% elif c.setting == ''temperature'' %}بحرارة {{ {''20'': ''الغرفة'',
+        ''98'': ''الغليان''}.get(((c.value | float) | round(1) | string | replace(''.0'', '''')), ((c.value
+        | float) | round(1) | string | replace(''.0'', ''''))) }} بدل {{ {''20'': ''الغرفة'', ''98'':
+        ''الغليان''}.get(((c.saved | float) | round(1) | string | replace(''.0'', '''')), ((c.saved |
+        float) | round(1) | string | replace(''.0'', ''''))) }}{% else %}بجرعة {{ (c.value | float) |
+        round(1) | string | replace(''.0'', '''') }} غ بدل {{ (c.saved | float) | round(1) | string |
+        replace(''.0'', '''') }} غ{% endif %}{% if not loop.last %}، {% endif %}{% endfor %}{% endif %}.{%
+        set f = state_attr(''sensor.xbloom_studio_brew_to_rate'', ''focus'') %}{% if f %}
 
 
         {{ e(f) }}{% endif %}'
@@ -428,8 +432,10 @@ views:
         for c in state_attr(''sensor.xbloom_studio_version_to_keep'', ''changes'') or [] %}{% if c.setting
         == ''grind'' %}درجة طحن {{ (c.value | float) | round(1) | string | replace(''.0'', '''') }}{%
         elif c.setting == ''ratio'' %}1:{{ (c.value | float) | round(1) | string | replace(''.0'', '''')
-        }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'', '''') }} غ{% endif %}{%
-        if not loop.last %}، {% endif %}{% endfor %} تستحق التكرار.'
+        }}{% elif c.setting == ''temperature'' %}حرارة {{ {''20'': ''الغرفة'', ''98'': ''الغليان''}.get(((c.value
+        | float) | round(1) | string | replace(''.0'', '''')), ((c.value | float) | round(1) | string
+        | replace(''.0'', ''''))) }}{% else %}{{ (c.value | float) | round(1) | string | replace(''.0'',
+        '''') }} غ{% endif %}{% if not loop.last %}، {% endif %}{% endfor %} تستحق التكرار.'
     - type: tile
       entity: button.xbloom_studio_make_version_the_recipe
       name: حدّث الوصفة المحفوظة
@@ -839,12 +845,15 @@ views:
 
         النسخ مع هذا الكيس: {% for v in o.versions %}{{ [((''درجة طحن '' ~ ((v.grind | float) | round(1)
         | string | replace(''.0'', '''')) ~ '''') if v.grind is not none else ''''), ((''1:'' ~ ((v.ratio
-        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else '''')]
-        | select | join(''، '') }} — {% if v.verdict == ''again'' %}أعتمدها كما هي{% elif v.verdict ==
-        ''fine'' %}قريبة، تحتاج تعديلًا{% else %}لا تناسب هذا البن{% endif %}{% if not loop.last %}; {%
-        endif %}{% endfor %}.{% endif %}{% elif source == ''community'' %}من المجتمع، شاركها {{ ''xBloom''
-        if state_attr(''select.xbloom_studio_suggested_recipe'', ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'',
-        ''author'')) }}. استخدامها يضيفها إلى وصفاتك.{% endif %}'
+        | float) | round(1) | string | replace(''.0'', '''')) ~ '''') if v.ratio is not none else ''''),
+        ((''حرارة '' ~ {''20'': ''الغرفة'', ''98'': ''الغليان''}.get(((v.temperature | float) | round(1)
+        | string | replace(''.0'', '''')), ((v.temperature | float) | round(1) | string | replace(''.0'',
+        ''''))) ~ '''') if v.temperature | default(none) is not none else '''')] | select | join(''، '')
+        }} — {% if v.verdict == ''again'' %}أعتمدها كما هي{% elif v.verdict == ''fine'' %}قريبة، تحتاج
+        تعديلًا{% else %}لا تناسب هذا البن{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.{%
+        endif %}{% elif source == ''community'' %}من المجتمع، شاركها {{ ''xBloom'' if state_attr(''select.xbloom_studio_suggested_recipe'',
+        ''official'') else e(state_attr(''select.xbloom_studio_suggested_recipe'', ''author'')) }}. استخدامها
+        يضيفها إلى وصفاتك.{% endif %}'
       visibility:
       - condition: state
         entity: sensor.xbloom_studio_recipe_suggestions
@@ -1183,6 +1192,17 @@ views:
         state_not: unknown
       tap_action:
         action: none
+    - type: tile
+      entity: number.xbloom_studio_first_pour_temperature
+      name:
+        type: entity
+      icon_tap_action:
+        action: none
+      features:
+      - type: numeric-input
+        style: slider
+      tap_action:
+        action: none
     - type: markdown
       content: '{% set rdose = state_attr(''select.xbloom_studio_recipe'',''dose_g'') | float(0) %}
 
@@ -1231,6 +1251,9 @@ views:
 
         {% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}
 
+        {% set temps = state_attr(''number.xbloom_studio_first_pour_temperature'',''pour_temperatures_c'')
+        or [] %}
+
         {% set tu = states(''select.xbloom_studio_temperature_unit'') %}
 
         {% set wu = states(''select.xbloom_studio_weight_unit'') %}
@@ -1241,8 +1264,8 @@ views:
 
         {% for p in pours %}| {{ loop.index }} | {% set v = (p.volume_ml | float(0)) * factor %}{% if
         wu == ''oz'' %}{{ (v * 0.033814) | round(2) }} oz{% else %}{{ v | round(0) | int }} مل{% endif
-        %} | {% set c = p.temperature_c | float(0) %}{% if tu == ''f'' %}{{ (c * 9 / 5 + 32) | round(0)
-        | int }}°F{% else %}{{ c | round(0) | int }}°C{% endif %} |
+        %} | {% set c = temps[loop.index0] | default(p.temperature_c, true) | float(0) %}{% if tu == ''f''
+        %}{{ (c * 9 / 5 + 32) | round(0) | int }}°F{% else %}{{ c | round(0) | int }}°C{% endif %} |
 
         {% endfor %}{% else %}_اختر وصفة لعرض صباتها._{% endif %}'
     visibility:
@@ -3210,20 +3233,18 @@ views:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_update
         state: 'on'
+      features:
+      - type: update-actions
     - type: tile
       entity: update.xbloom_studio_firmware
       name:
         type: entity
       icon_tap_action:
         action: none
-      features:
-      - type: update-actions
       visibility:
       - condition: state
         entity: update.xbloom_studio_firmware

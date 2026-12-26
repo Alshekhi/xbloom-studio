@@ -178,6 +178,45 @@ async def test_a_select_option_the_database_lacks_is_added_before_writing():
     assert methods.index("PATCH") < methods.index("POST"), "the option exists before the page"
 
 
+@pytest.mark.parametrize("settings, column", [({"first_pour_c": 90.0}, True), ({}, False)])
+async def test_a_changed_temperature_adds_its_column_and_reads_back(settings, column):
+    options = {"options": [{"name": "Other"}]}
+    notion = FakeNotion({
+        ("GET", "/databases/r"): {"properties": {"Brewer": {"type": "select", "select": options}}},
+        ("POST", "/pages"): lambda body: {"id": "new", "properties": {}},
+    })
+    brew = Brew(id="", brewed_at="2026-09-26T07:00:00+00:00", recorded_at="", dose_g=15.0,
+                recipe="Test Hot", settings={"ratio": 16.0, **settings})
+    await NotionStore(notion, Databases("b", "r")).async_create_brew(brew)
+    added = [body for method, _path, body in notion.calls if method == "PATCH"]
+    assert added == ([{"properties": {"First Pour C": {"number": {}}}}] if column else [])
+    written = next(body for method, path, body in notion.calls if path == "/pages")["properties"]
+    assert ("First Pour C" in written) is column
+    assert brew_from_page(_page_from(written)).settings == brew.settings
+
+
+@pytest.mark.parametrize("wrong", ["another type", "no permission", "deleted since"])
+async def test_a_brew_is_recorded_without_the_temperature_its_database_cannot_take(wrong):
+    from custom_components.xbloom.coffee_lab.notion import NotionError
+
+    columns = {"Brewer": {"type": "select", "select": {"options": [{"name": "Other"}]}}}
+    if wrong != "no permission":
+        columns["First Pour C"] = {"type": "rich_text" if wrong == "another type" else "number"}
+
+    def create(body):
+        if "First Pour C" in body["properties"]:
+            raise NotionError(400, "First Pour C is not a property that exists")
+        return {"id": "new", "properties": {}}
+
+    notion = FakeNotion({
+        ("GET", "/databases/r"): {"properties": columns},
+        ("PATCH", "/databases/r"): NotionError(403, "no"), ("POST", "/pages"): create,
+    })
+    brew = Brew(id="", brewed_at="2026-09-26T07:00:00+00:00", recorded_at="", dose_g=15.0,
+                recipe="Test Hot", settings={"ratio": 16.0, "first_pour_c": 90.0})
+    assert (await NotionStore(notion, Databases("b", "r")).async_create_brew(brew)).id == "new"
+
+
 async def test_the_origin_columns_a_database_lacks_are_added_before_writing():
     notion = FakeNotion({
         ("GET", "/databases/b"): {"properties": {

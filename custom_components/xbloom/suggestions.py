@@ -26,6 +26,7 @@ from .coffee_lab.lab import XBLOOM_BREWER
 from .coffee_names import name_key
 from .coffee_lab.models import Bean, Brew
 from .coffee_lab.stats import made_coffee
+from .tool_common import first_pour_temperature
 from .versions import versions_of
 
 # How far back the record is read: a year of brews is enough to know what a
@@ -70,6 +71,9 @@ def rank(
     """Your saved recipes for this bag, best first. Pure: no I/O."""
     by_id = {b.id: b for b in beans}
     in_library = {str(r.get("name") or "").casefold(): str(r.get("name")) for r in library if r.get("name")}
+    own_temperature = {
+        str(r.get("name")): first_pour_temperature(r.get("pours")) for r in library if r.get("name")
+    }
     scores: dict[str, dict[str, Any]] = {}
     for brew in brews:
         if brew.brewer != XBLOOM_BREWER or not brew.recipe or not made_coffee(brew):
@@ -99,7 +103,8 @@ def rank(
         # Ranked on every brew that counted, but the count said is the closest
         # match's alone: "3 times with this bag" must not include other bags.
         OwnSuggestion(
-            name, e["counts"][e["best"]], e["best"], e["last"], versions_of(brews, name, bag.id),
+            name, e["counts"][e["best"]], e["best"], e["last"], 
+            versions_of(brews, name, bag.id, own_temperature.get(name)),
         )
         for name, e in ranked[:OWN_SUGGESTIONS]
     ]
