@@ -1008,6 +1008,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return None, recipe_name, None
         saved = recipe
+        tea = is_tea(recipe)
 
         # Per-brew grinder override — does NOT modify the stored recipe.
         # Grinder choice: an explicit use_preground wins; otherwise fall back to
@@ -1019,7 +1020,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             use_preground = (
                 grinder_switch is not None and grinder_switch.state == "off"
             )
-        if use_preground:
+        if use_preground and not tea:
             recipe = {**recipe, "grinder_size_enabled": 2}
             _LOGGER.info("%s: grinder skipped (pre-ground override)", log_label)
 
@@ -1027,10 +1028,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         # recipe's pours to the requested dose × ratio and override the grind.
         # A tea brews as saved: xbloom-py sends it with the grinder off and its
         # water set per pour, so dose, ratio and grind do not apply.
-        tea = is_tea(recipe)
-        _ovr_dose = None if tea else data.get("dose")
-        _ovr_ratio = None if tea else data.get("ratio")
-        _ovr_grind = None if tea else data.get("grind_size")
+        overrides = {} if tea else data
+        _ovr_dose = overrides.get("dose")
+        _ovr_ratio = overrides.get("ratio")
+        _ovr_grind = overrides.get("grind_size")
         # A changed dose must suit the cup; the recipe's own dose is the recipe's to keep.
         if _ovr_dose is not None and float(_ovr_dose) != float(recipe.get("dose_g") or -1):
             check_dose(recipe, _ovr_dose)
@@ -1412,8 +1413,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             _fire_failed("share_link_unreadable" if _by_link(data) else "recipe_not_found",
                          data.get("recipe_name"))
             return {"run_id": meta["run_id"]}
-        # Every event of this brew from here on says it is a tea, so what is
-        # announced for it can say tea rather than coffee.
         tea = is_tea(recipe)
         if tea:
             meta["is_tea"] = True
@@ -3085,15 +3084,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         )
         if recipe is None:
             return {"ok": False, "error": "recipe not found"}
-        # As for a brew: the recipe's own dose is the recipe's to keep.
-        if call.data["dose"] != float(recipe.get("dose_g") or -1):
-            check_dose(recipe, call.data["dose"])
-        scaled = scale_recipe(
-            recipe,
-            dose_g=float(call.data["dose"]),
-            ratio=float(call.data["ratio"]),
-            grind_size=int(call.data["grind_size"]),
-        )
+        tea = is_tea(recipe)
+        if tea:
+            scaled = recipe.copy()
+        else:
+            # As for a brew: the recipe's own dose is the recipe's to keep.
+            if call.data["dose"] != float(recipe.get("dose_g") or -1):
+                check_dose(recipe, call.data["dose"])
+            scaled = scale_recipe(
+                recipe,
+                dose_g=float(call.data["dose"]),
+                ratio=float(call.data["ratio"]),
+                grind_size=int(call.data["grind_size"]),
+            )
         if call.data.get("temperature") is not None:
             scaled = _at_temperature(scaled, call.data["temperature"])
         scaled["name"] = new_name
@@ -3105,7 +3108,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             _LOGGER.error("xbloom.save_scaled_recipe: %s", err)
             return {"ok": False, "error": str(err)}
         _LOGGER.info("xbloom.save_scaled_recipe: saved '%s'", new_name)
-        return {"ok": True, "name": new_name}
+        return {"ok": True, "name": new_name, **({"is_tea": True} if tea else {})}
 
     async def handle_delete_recipe(call) -> dict:
         name = call.data["name"]

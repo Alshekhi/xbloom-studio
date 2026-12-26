@@ -158,3 +158,41 @@ async def test_add_and_update_refuse_a_tea_outside_the_rules(mock_config_entry):
         assert res["errors"] == {"dose_g": "dose_out_of_range_for_cup"}
     coordinator.async_add_recipe.assert_not_awaited()
     coordinator.async_replace_recipe.assert_not_awaited()
+
+
+async def test_a_tea_copy_keeps_its_water_and_takes_the_temperature(mock_config_entry):
+    handlers, coordinator = await _handlers(mock_config_entry)
+    tea = _tea()
+    coordinator.data = [tea]
+    data = {"new_name": "Cooler", "recipe_name": tea["name"], "temperature": 90,
+            "dose": 3, "ratio": 16, "grind_size": 40}
+    result = await handlers["save_scaled_recipe"](MagicMock(data=data))
+    assert result["is_tea"]
+    saved = coordinator.async_add_recipe.await_args.args[0]
+    assert "id" not in saved and saved["name"] == "Cooler"
+    assert saved["dose_g"] == 5 and saved["grinder_size"] == 50
+    assert [(p["volume_ml"], p["temperature_c"]) for p in saved["pours"]] == [(85, 90), (85, 90)]
+    assert tea == _tea()
+
+
+async def test_a_tea_copy_needs_no_coffee_sliders():
+    from custom_components.xbloom.button import XBloomSaveAsNewRecipeButton
+
+    button = XBloomSaveAsNewRecipeButton(_Entry())
+    button.hass = _make_hass()
+    button.hass.states.get = {
+        prep.RECIPE: MagicMock(state="Black tea", attributes=_tea()),
+        "text.xbloom_studio_new_recipe_name": MagicMock(state="Copy"),
+    }.get
+    button.hass.services.async_call = AsyncMock()
+    await button.async_press()
+    assert button.hass.services.async_call.await_args.kwargs == {"blocking": True, "return_response": True}
+    assert button.hass.services.async_call.await_args.args[1:] == (
+        "save_scaled_recipe", {"new_name": "Copy", "dose": 5, "ratio": 34, "grind_size": 50},
+    )
+
+
+async def test_pre_ground_does_not_change_a_tea():
+    tea = _tea(grinder_size_enabled=1)
+    _, sent = await _start(tea, {"use_preground": True})
+    assert sent == tea

@@ -18,12 +18,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .community_entities import entities_for as community_entities
 from .versions import entities_for as version_entities
-from .tool_common import refuse
+from .tool_common import refuse, water_ratio
 from .coordinator import XBloomCoordinator
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
 from .prepare import picked_temperature
-from .tool_common import refuse
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1  # action entity — serialize concurrent button presses
@@ -624,7 +623,12 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
         ratio = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_ratio")
         grind = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_grind_size")
         dose = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_dose")
-        if dose is None:
+        if kind_of_cup(sel.attributes.get("cup_type")) == "tea":
+            # The service requires all three values even for an unscaled copy.
+            dose = sel.attributes.get("dose_g")
+            ratio = water_ratio(sel.attributes)
+            grind = sel.attributes.get("grinder_size") or 0
+        elif dose is None:
             # xPod (fixed dose) hides the slider — fall back to the recipe's dose.
             try:
                 dose = float(sel.attributes.get("dose_g"))
@@ -646,5 +650,5 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
         if temperature is not None:
             data["temperature"] = temperature
         await self.hass.services.async_call(
-            DOMAIN, "save_scaled_recipe", data, blocking=False,
+            DOMAIN, "save_scaled_recipe", data, blocking=True, return_response=True,
         )

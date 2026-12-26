@@ -385,6 +385,14 @@ def brew_view(t: dict) -> dict:
     kind = f"sensor.{E}_recipe_kind"
     manual = "input_boolean.xbloom_show_manual_brew"
     box, tea = f"select.{E}_xpod_box", f"select.{E}_tea"
+    grinding = [is_(f"switch.{E}_use_grinder", "on"), *present(f"number.{E}_brew_grind_size")]
+    brew_values = (
+        f"{{% set tea = state_attr('select.{E}_recipe','cup_type') | int(0) == 4 %}}\n"
+        f"{{% set rdose = state_attr('select.{E}_recipe','dose_g') | float(0) %}}\n"
+        f"{{% set dose = rdose if tea else states('number.{E}_brew_dose') | float(rdose) %}}\n"
+        f"{{% set ratio = states('number.{E}_brew_ratio') | float(0) %}}\n"
+        f"{{% set pours = state_attr('select.{E}_recipe','pours') or [] %}}\n"
+    )
     # Shown while the picked recipe draws from a bag of coffee.
     coffee = [{"condition": "state", "entity": kind, "state_not": k} for k in ("xpod", "tea")]
 
@@ -589,35 +597,31 @@ def brew_view(t: dict) -> dict:
             *not_busy(),
         ]),
         section(t["h_adjust"], [
-            toggle(f"switch.{E}_use_grinder"),
+            toggle(f"switch.{E}_use_grinder", visibility=present(f"number.{E}_brew_ratio")),
             # Moves the grind below, from the recipe's; the recipe is kept.
-            select(f"select.{E}_taste", visibility=[is_(f"switch.{E}_use_grinder", "on")]),
-            slider(f"number.{E}_brew_grind_size", visibility=[is_(f"switch.{E}_use_grinder", "on")]),
-            slider(f"number.{E}_brew_ratio"),
+            select(f"select.{E}_taste", visibility=grinding),
+            slider(f"number.{E}_brew_grind_size", visibility=grinding),
+            slider(f"number.{E}_brew_ratio", visibility=present(f"number.{E}_brew_ratio")),
             slider(f"number.{E}_brew_dose", visibility=present(f"number.{E}_brew_dose")),
             slider(f"number.{E}_first_pour_temperature"),
             {"type": "markdown", "content": (
-                f"{{% set rdose = state_attr('select.{E}_recipe','dose_g') | float(0) %}}\n"
-                f"{{% set dose = states('number.{E}_brew_dose') | float(rdose) %}}\n"
-                f"{{% set ratio = states('number.{E}_brew_ratio') | float(0) %}}\n"
-                "{% set water = dose * ratio %}\n"
+                brew_values
+                + "{% set water = pours | map(attribute='volume_ml') | map('float') | sum if tea else dose * ratio %}\n"
                 f"{{% set wu = states('select.{E}_weight_unit') %}}\n"
+                f"{{% set ingredient = '{t['Kind_tea']}' if tea else '{t['coffee']}' %}}\n"
                 f"### {t['this_brew']}\n"
-                f"{{% if wu == 'oz' %}}- **{t['coffee']}:** {{{{ (dose * 0.035274) | round(2) }}}} oz\n"
+                f"{{% if wu == 'oz' %}}- **{{{{ ingredient }}}}:** {{{{ (dose * 0.035274) | round(2) }}}} oz\n"
                 f"- **{t['water']}:** {{{{ (water * 0.033814) | round(1) }}}} oz\n"
-                f"{{% else %}}- **{t['coffee']}:** {_num('dose')} {t['g']}\n"
+                f"{{% else %}}- **{{{{ ingredient }}}}:** {_num('dose')} {t['g']}\n"
                 f"- **{t['water']}:** {{{{ water | round(0) | int }}}} {t['ml']}\n"
-                f"{{% endif %}}- **{t['ratio']}:** 1:{_num('ratio')}"
+                f"{{% endif %}}{{% if not tea %}}- **{t['ratio']}:** 1:{_num('ratio')}{{% endif %}}"
             )},
             toggle("input_boolean.xbloom_show_per_pour", name=t["show_per_pour"]),
             {"type": "markdown", "visibility": [is_("input_boolean.xbloom_show_per_pour", "on")], "content": (
-                f"{{% set pours = state_attr('select.{E}_recipe','pours') or [] %}}\n"
-                f"{{% set rdose = state_attr('select.{E}_recipe','dose_g') | float(0) %}}\n"
-                f"{{% set dose = states('number.{E}_brew_dose') | float(rdose) %}}\n"
-                f"{{% set ratio = states('number.{E}_brew_ratio') | float(0) %}}\n"
-                "{% set ns = namespace(orig=0) %}\n"
+                brew_values
+                + "{% set ns = namespace(orig=0) %}\n"
                 "{% for p in pours %}{% set ns.orig = ns.orig + (p.volume_ml | float(0)) %}{% endfor %}\n"
-                "{% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}\n"
+                "{% set factor = 1 if tea else (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}\n"
                 f"{{% set temps = state_attr('number.{E}_first_pour_temperature','pour_temperatures_c') or [] %}}\n"
                 f"{{% set tu = states('select.{E}_temperature_unit') %}}\n"
                 f"{{% set wu = states('select.{E}_weight_unit') %}}\n"

@@ -30,7 +30,8 @@ that caller what the caller is already told. A brew of a tea recipe (brewed
 through the tea insert) carries `is_tea: true` on its `xbloom_brew_*` events
 other than `xbloom_brew_done_ble`, so what is announced for it can say tea; a
 brew from one of the machine's own slots is not known to be one and carries
-nothing.
+nothing. Once Home Assistant stops following a brew, a later finish from
+the machine carries no remembered recipe name.
 
 With Coffee Lab on, every event of a brew also says what it draws from, as
 chosen when it started: `bean_id` and `bean_name` for the bag of coffee,

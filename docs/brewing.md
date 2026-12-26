@@ -94,7 +94,9 @@ readings keep arriving and the brew starts without reconnecting.
 optionally `dose`, `ratio`, `grind_size`, `temperature`, `use_preground`, and with
 Coffee Lab on `bean_id` or `unattributed` — and sends them. With `wait` on (the default)
 it answers once the machine has accepted the recipe, or raises why not.
-A tea ignores `dose`, `ratio`, `grind_size` and `use_preground`.
+A tea ignores `dose`, `ratio`, `grind_size` and `use_preground`. Only the
+temperature can be adjusted. Saving a copy keeps the tea's dose and each
+pour's water.
 Pre-ground coffee asked for here applies to this brew only. A later
 `xbloom.start_brew` for the same recipe and settings then sends only the
 start. `xbloom.cancel_preparation` does what the Cancel Preparation button
