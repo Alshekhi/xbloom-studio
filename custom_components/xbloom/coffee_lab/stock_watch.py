@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN, SIGNAL_COFFEE_LAB_STOCK
 from .lab import STORE_UNREACHABLE, CoffeeLab
 from .models import KINDS, Bean
+from .reread import patient
 from .stock import PACE_DAYS, Stock, crossing, figure, floor, stock_of
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,8 +102,9 @@ class StockWatch:
     async def async_refresh(self) -> None:
         now = dt_util.now()
         try:
-            beans = await self.lab.store.async_list_beans(selectable_only=False)
-            brews = await self.lab.store.async_list_brews(since=now - timedelta(days=PACE_DAYS + 1))
+            with patient():
+                beans = await self.lab.store.async_list_beans(selectable_only=False)
+                brews = await self.lab.store.async_list_brews(since=now - timedelta(days=PACE_DAYS + 1))
         except STORE_UNREACHABLE as err:
             _LOGGER.info("Coffee Lab: stock not worked out (%s); trying again in %s s", err, RETRY_S)
             if self._retry is None:

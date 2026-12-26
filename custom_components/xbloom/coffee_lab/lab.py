@@ -294,6 +294,9 @@ class CoffeeLab:
         self._state: dict[str, Any] = {}
         # Entities subscribe to this; anything that changes what they show calls it.
         self.on_change = on_change
+        # Told when the manual dose or brewer is set: kept here, not in the
+        # record, so nothing has to be read again.
+        self.on_manual_set: Callable[[], None] = lambda: None
         # The saved recipe of a name, from the integration's library: what the
         # question compares a brew's version against.
         self.recipe_lookup: Callable[[str], dict[str, Any] | None] = lambda name: None
@@ -340,7 +343,7 @@ class CoffeeLab:
         self._state = dict(await self._state_storage.async_load() or {})
 
     async def _async_set_state(self, *, quiet: bool = False, **values: Any) -> None:
-        """Keep `values`; `quiet` for bookkeeping no entity reads on a change."""
+        """Keep `values`; `quiet` for what needs no entity to read the record again."""
         chosen = (
             "active_bean_id" in values
             and values["active_bean_id"] != self._state.get("active_bean_id")
@@ -468,14 +471,16 @@ class CoffeeLab:
         return self._state.get("manual_dose_g")
 
     async def async_set_manual_dose(self, grams: float) -> None:
-        await self._async_set_state(manual_dose_g=grams)
+        await self._async_set_state(quiet=True, manual_dose_g=grams)
+        self.on_manual_set()
 
     @property
     def manual_brewer(self) -> str | None:
         return self._state.get("manual_brewer")
 
     async def async_set_manual_brewer(self, brewer: str) -> None:
-        await self._async_set_state(manual_brewer=brewer)
+        await self._async_set_state(quiet=True, manual_brewer=brewer)
+        self.on_manual_set()
 
     # ── How it was ───────────────────────────────────────────────────────
     #

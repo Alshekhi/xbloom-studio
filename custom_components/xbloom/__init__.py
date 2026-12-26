@@ -46,7 +46,7 @@ from .const import (
     CONF_BLE_ADDRESS, CONF_BLE_NAME, CONF_BREWERS, CONF_CALLBACK_TARGETS, CONF_COFFEE_LAB,
     CONF_COFFEE_LAB_STORE, CONF_NOTION_BEANS, CONF_NOTION_BREWS, CONF_NOTION_TOKEN,
     COMMUNITY_MACHINE, CONF_PRODUCT_ID, DEFAULT_BREWERS, DOMAIN,
-    DRINKS, SIGNAL_COFFEE_LAB_UPDATED,
+    DRINKS, SIGNAL_COFFEE_LAB_MANUAL, SIGNAL_COFFEE_LAB_UPDATED,
 )
 from .blueprint_install import async_install_blueprints
 from .callbacks import Callbacks, targets_from
@@ -721,6 +721,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             hass, tuple(entry.data.get(CONF_BREWERS, DEFAULT_BREWERS)), store
         )
         lab.on_change = lambda: async_dispatcher_send(hass, SIGNAL_COFFEE_LAB_UPDATED)
+        lab.on_manual_set = lambda: async_dispatcher_send(hass, SIGNAL_COFFEE_LAB_MANUAL)
         lab.store.on_opened = lambda bean: hass.bus.async_fire(
             "xbloom_bag_opened", {"bean_id": bean.id, "name": bean.name, "kind": bean.kind},
         )

@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 from .coffee_lab.lab import CoffeeLab, brew_version
 from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.models import VERDICT_OF, Brew
+from .coffee_lab.reread import Rereads
 from .coffee_lab.stats import made_coffee
 from .const import DOMAIN, SIGNAL_COFFEE_LAB_UPDATED
 from .tool_common import fail, snapped_ratio
@@ -300,6 +301,10 @@ class NextChangeSensor(_VersionEntity, SensorEntity):
     _attr_unique_id = "xbloom_next_change"
     _attr_icon = "mdi:tune-variant"
 
+    def __init__(self, desk: VersionDesk) -> None:
+        super().__init__(desk)
+        self._rereads = Rereads(self._async_refresh)
+
     @property
     def native_value(self) -> str | None:
         return (self._desk.next_change or {}).get("text")
@@ -316,13 +321,14 @@ class NextChangeSensor(_VersionEntity, SensorEntity):
             eid for uid in (RECIPE_SELECT, *ITEM_SELECTS)
             if (eid := registry.async_get_entity_id("select", DOMAIN, uid))
         ]
+        self.async_on_remove(self._rereads.stop)
         self.async_on_remove(async_track_state_change_event(self.hass, watched, self._changed))
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_COFFEE_LAB_UPDATED, self._changed))
-        self.hass.async_create_task(self._async_refresh())
+        self._changed()
 
     @callback
     def _changed(self, _event: Event | None = None) -> None:
-        self.hass.async_create_task(self._async_refresh())
+        self._rereads.request(self.hass)
 
     async def _async_refresh(self) -> None:
         try:

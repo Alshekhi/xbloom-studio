@@ -17,9 +17,12 @@ from __future__ import annotations
 from homeassistant.util import dt as dt_util
 
 import asyncio
+import json
 import logging
+import random
 import re
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -27,6 +30,7 @@ import aiohttp
 
 from ..tool_common import fail
 from .models import TASTE_SCALES, REVIEW_REASONS, SELECTABLE, Bean, Brew, Review
+from .reread import is_patient, patient
 from .stats import moment
 from ..const import DOMAIN
 from .store import StoreRefused, UnknownBrew, CoffeeLabStore, UnknownBean, _check_changes
@@ -36,6 +40,12 @@ _LOGGER = logging.getLogger(__name__)
 API = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
+# Notion takes about three database queries a second from one integration, and
+# answers 429 with how long to wait past that. So reads that only refresh what
+# is shown (reread.patient) go out a few at a time, and one told to wait does,
+# up to this many seconds in all.
+CALLS_AT_ONCE = 3
+WAIT_MAX_S = 30
 
 BEANS_TITLE = "Coffee Beans"
 BREWS_TITLE = "Brews"
@@ -104,23 +114,76 @@ TASTE_COLUMNS = {
 
 # Answers worth waiting out: a conflict, a rate limit, Notion itself failing.
 # Any other answer is a refusal that will not change on its own.
-TRANSIENT = {409, 429, 500, 502, 503, 504}
+TRANSIENT = {409, 429, 500, 502, 503, 504, 529}
+# Of those, the ones that say when to send the call again.
+LIMITED = {429, 529}
 
 
 class NotionError(Exception):
     """Notion refused or could not be reached; its message names what."""
 
-    def __init__(self, status: int | None, message: str) -> None:
+    def __init__(self, status: int | None, message: str, retry_after: float | None = None) -> None:
         super().__init__(message)
         self.status = status
+        # Seconds Notion asked to be left alone for; None when it did not.
+        self.retry_after = retry_after
+
+
+def _retry_after(status: int, headers: Any) -> float | None:
+    if status not in LIMITED:
+        return None
+    try:
+        return max(float(headers.get("Retry-After")), 0.0)
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass
 class NotionClient:
     session: aiohttp.ClientSession
     token: str
+    _slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(CALLS_AT_ONCE))
+    # Until when Notion asked for no calls, on the event loop's clock, and the
+    # answer that said so.
+    _resume_at: float = 0.0
+    _limited: NotionError | None = None
 
     async def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict:
+        """One call. A patient read is sent again when Notion asks to wait;
+        anything else goes out at once and says what Notion answered."""
+        clock = asyncio.get_running_loop().time
+        if not is_patient() or not (method == "GET" or path.endswith("/query")):
+            try:
+                return await self._send(method, path, body)
+            except NotionError as err:
+                self._note_limit(err, clock())
+                raise
+        deadline = clock() + WAIT_MAX_S
+        while True:
+            if (pause := self._resume_at - clock()) > 0:
+                if self._limited is not None and self._resume_at > deadline:
+                    raise NotionError(self._limited.status, str(self._limited), self._limited.retry_after)
+                # Not all at the same instant once the wait is over.
+                await asyncio.sleep(pause + random.uniform(0, 0.25))
+                continue
+            async with self._slots:
+                if self._resume_at > clock():
+                    continue
+                try:
+                    return await self._send(method, path, body)
+                except NotionError as err:
+                    self._note_limit(err, clock())
+                    if err.retry_after is None or clock() >= deadline:
+                        raise
+
+    def _note_limit(self, err: NotionError, now: float) -> None:
+        """Hold the patient reads back for as long as Notion asked."""
+        if err.retry_after is not None:
+            # A wait of 0 would be asked again at once, and refused again.
+            self._resume_at = max(self._resume_at, now + max(err.retry_after, 1.0))
+            self._limited = err
+
+    async def _send(self, method: str, path: str, body: dict[str, Any] | None) -> dict:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Notion-Version": NOTION_VERSION,
@@ -134,7 +197,7 @@ class NotionClient:
                 if resp.status >= 400:
                     # Notion's message names the property or permission at
                     # fault, which is the whole diagnosis for most failures.
-                    raise NotionError(resp.status, text[:300])
+                    raise NotionError(resp.status, text[:300], _retry_after(resp.status, resp.headers))
                 return dict(await resp.json()) if text else {}
         except (aiohttp.ClientError, TimeoutError) as err:
             raise NotionError(None, str(err) or type(err).__name__) from err
@@ -519,8 +582,56 @@ class NotionStore(CoffeeLabStore):
         # database id → column name → its type
         self._columns: dict[str, dict[str, str | None] | None] = {}
         self._schema_lock = asyncio.Lock()
+        # Reads under way, by what they ask for.
+        self._reads: dict[str, asyncio.Future] = {}
+
+    async def _shared(self, key: str, read: Callable[[], Awaitable[Any]]) -> Any:
+        """The answer of the same read already under way, or of a new one.
+
+        One change has a dozen entities asking for the same bags at once. Only
+        a read still under way is shared, never an answer kept from before,
+        and never one that began before a write (`_call` forgets them), nor
+        one that may wait with a reader that may not.
+        """
+        may_wait = is_patient()
+        key = f"{may_wait} {key}"
+
+        async def _read() -> Any:
+            if not may_wait:
+                return await read()
+            with patient():
+                return await read()
+
+        task = self._reads.get(key)
+        if task is None:
+            task = self._reads[key] = asyncio.ensure_future(_read())
+
+            def _done(done: asyncio.Future) -> None:
+                if self._reads.get(key) is done:
+                    del self._reads[key]
+                if not done.cancelled():
+                    done.exception()  # seen, even if nobody is left waiting
+
+            task.add_done_callback(_done)
+        # A reader that gives up leaves the read to the others.
+        return await asyncio.shield(task)
+
+    async def _query(self, database_id: str, body: dict[str, Any], limit: int | None = None) -> list[dict]:
+        key = json.dumps([database_id, body, limit], sort_keys=True)
+        return await self._shared(key, lambda: self._client.query(database_id, body, limit))
 
     async def _call(self, method: str, path: str, body: dict | None = None) -> dict:
+        if method == "GET":
+            return await self._send(method, path, body)
+        # What was being read may lack this write, whether or not its answer
+        # comes back: nobody asking from here on is given it.
+        self._reads.clear()
+        try:
+            return await self._send(method, path, body)
+        finally:
+            self._reads.clear()
+
+    async def _send(self, method: str, path: str, body: dict | None) -> dict:
         try:
             return await self._client.call(method, path, body)
         except NotionError as err:
@@ -608,14 +719,15 @@ class NotionStore(CoffeeLabStore):
                 {"property": "Status", "select": {"equals": STATUS[s]}} for s in SELECTABLE
             ]}
         try:
-            pages = await self._client.query(self._db.beans, body)
+            pages = await self._query(self._db.beans, body)
         except NotionError as err:
             raise fail("notion_failed", error=str(err)) from err
         return [bean_from_page(p) for p in pages]
 
     async def async_get_bean(self, bean_id: str) -> Bean:
         try:
-            page = await self._client.call("GET", f"/pages/{bean_id}")
+            page = await self._shared(
+                f"page {bean_id}", lambda: self._client.call("GET", f"/pages/{bean_id}"))
         except NotionError as err:
             if err.status in (400, 404):
                 raise UnknownBean(bean_id) from None
@@ -673,7 +785,7 @@ class NotionStore(CoffeeLabStore):
             # take the limit; with one past, the limit is applied once the
             # answer is trimmed to it — newest first, the day after would fill it.
             ends_ahead = until is None or until >= dt_util.utcnow()
-            pages = await self._client.query(self._db.brews, body, limit if ends_ahead else None)
+            pages = await self._query(self._db.brews, body, limit if ends_ahead else None)
         except NotionError as err:
             raise fail("notion_failed", error=str(err)) from err
         brews = [brew_from_page(p) for p in pages]
