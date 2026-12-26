@@ -10,6 +10,7 @@ import logging
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import Event, EventStateChangedData, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
@@ -18,12 +19,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .community_entities import entities_for as community_entities
 from .versions import entities_for as version_entities
-from .tool_common import refuse
+from .tool_common import refuse, water_ratio
 from .coordinator import XBloomCoordinator
 from .coffee_lab.entities import entities_for as coffee_lab_entities
 from .coffee_lab.inventory import kind_of_cup
 from .prepare import picked_temperature
-from .tool_common import refuse
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1  # action entity — serialize concurrent button presses
@@ -624,7 +624,12 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
         ratio = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_ratio")
         grind = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_grind_size")
         dose = XBloomStartBrewButton._num(self.hass, "number.xbloom_studio_brew_dose")
-        if dose is None:
+        if kind_of_cup(sel.attributes.get("cup_type")) == "tea":
+            # The service requires all three values even for an unscaled copy.
+            dose = sel.attributes.get("dose_g")
+            ratio = water_ratio(sel.attributes)
+            grind = sel.attributes.get("grinder_size") or 0
+        elif dose is None:
             # xPod (fixed dose) hides the slider — fall back to the recipe's dose.
             try:
                 dose = float(sel.attributes.get("dose_g"))
@@ -645,6 +650,11 @@ class XBloomSaveAsNewRecipeButton(ButtonEntity):
         temperature = picked_temperature(self.hass)
         if temperature is not None:
             data["temperature"] = temperature
-        await self.hass.services.async_call(
-            DOMAIN, "save_scaled_recipe", data, blocking=False,
+        result = await self.hass.services.async_call(
+            DOMAIN, "save_scaled_recipe", data, blocking=True, return_response=True,
         )
+        if not result["ok"]:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="recipe_not_saved",
+                translation_placeholders={"reason": result["error"]},
+            )

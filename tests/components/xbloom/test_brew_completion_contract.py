@@ -507,7 +507,8 @@ CMD_RECIPE_BREW_START = 40502
 
 
 async def _ended_with(frames, stopped_by_machine_home=False, data=None, grinds=None):
-    """Run a brew through `frames`; return what the preparer was told.
+    """Run a brew through `frames`; return what the preparer was told:
+    whether coffee was used, or "tea" for a finished tea.
 
     `grinds`, when given, collects what the brew said of its grinder while it
     ran and once it had ended.
@@ -521,7 +522,9 @@ async def _ended_with(frames, stopped_by_machine_home=False, data=None, grinds=N
          patch("xbloom.ble.XBloomBleClient", _FakeBle), \
          patch("custom_components.xbloom.BREW_STOP_GRACE_S", 0.01):
         handlers = await _setup_and_get_handlers(hass, entry)
-        entry.runtime_data.preparer.async_brew_ended = lambda used: told.append(used)
+        entry.runtime_data.preparer.async_brew_ended = (
+            lambda used, made_tea=False: told.append("tea" if made_tea else used)
+        )
         await handlers["start_brew"](MagicMock(data=data or {}))
         await asyncio.sleep(0)
         for frame in frames:

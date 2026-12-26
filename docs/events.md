@@ -26,7 +26,12 @@ returns it when asked for a response. Give `start_brew` a `context` — any valu
 route the outcome to whoever started the brew. Events are kept in Home
 Assistant's history, and so is a `context` sent with one. A brew started with
 a `notify_target` names it on its events too, so an automation can leave to
-that caller what the caller is already told.
+that caller what the caller is already told. A brew of a tea recipe (brewed
+through the tea insert) carries `is_tea: true` on its `xbloom_brew_*` events
+other than `xbloom_brew_done_ble`, so what is announced for it can say tea; a
+brew from one of the machine's own slots is not known to be one and carries
+nothing. Once Home Assistant stops following a brew, a later finish from
+the machine carries no remembered recipe name.
 
 With Coffee Lab on, every event of a brew also says what it draws from, as
 chosen when it started: `bean_id` and `bean_name` for the bag of coffee,
@@ -224,7 +229,7 @@ change and test `trigger.to_state.attributes.event_type`:
 | `event_type` | When | Attributes |
 |---|---|---|
 | `brew_started` | the first pour begins | `recipe_name` |
-| `brew_done` | the cup is ready: for a brew Home Assistant started, at its completion; otherwise on the machine's own end signal, or its done screen when that goes unheard | `recipe_name`, `duration_s` (first pour to the end; empty when the first pour went unheard); for a brew Home Assistant started that ended with the water low, `tank_low`, and `water_left_ml` when the switch tripped during it; when its cup has something to notice, `focus` (the sentence); and `notify_target` when it was started with one |
+| `brew_done` | the cup is ready: for a brew Home Assistant started, at its completion; otherwise on the machine's own end signal, or its done screen when that goes unheard | `recipe_name`, `duration_s` (first pour to the end; empty when the first pour went unheard); for a brew Home Assistant started that ended with the water low, `tank_low`, and `water_left_ml` when the switch tripped during it; when its cup has something to notice, `focus` (the sentence); `notify_target` when it was started with one; and `is_tea: true` when it was a tea |
 | `grinder_started` | a recipe brew starts, with the grinder or without | |
 | `grinder_stopped` | the burrs stop | |
 | `brewer_started` | the brewer takes over | |

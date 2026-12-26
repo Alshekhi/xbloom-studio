@@ -291,6 +291,14 @@ variables:
        if trigger.id == 'done_recipe'
           and trigger.to_state.attributes.get('event_type') == 'brew_done' else '' }}
   focus_line: "{{ ('. ' ~ focus_text) if focus_text else '' }}"
+  # A brew from one of the machine's own slots is not known to be a tea.
+  tea: >-
+    {{ (trigger.to_state.attributes if trigger.id == 'done_recipe' else trigger.event.data
+        if trigger.id in ['started', 'failed'] else {}).get('is_tea') == true }}
+  drink: "{{ 'tea' if tea else 'coffee' }}"
+  drink_ar: "{{ 'شايك' if tea else 'قهوتك' }}"
+  ready: >-
+    {%- if lang == 'ar' %}{{ 'شايك جاهز' if tea else 'قهوتك جاهزة' }}{% else %}Your {{ drink }} is ready{% endif -%}
   focus_notify: !input focus_notify_service
   all_speakers: !input speakers
   nearby_speakers_input: !input progress_speakers
@@ -302,9 +310,9 @@ variables:
   message: >-
     {%- if trigger.id == 'started' -%}
       {%- if lang == 'ar' -%}
-        {%- if announce_recipe and recipe_name %}بدأ تحضير {{ recipe_name }}{% else %}بدأ تحضير قهوتك{% endif -%}
+        {%- if announce_recipe and recipe_name %}بدأ تحضير {{ recipe_name }}{% else %}بدأ تحضير {{ drink_ar }}{% endif -%}
       {%- else -%}
-        {%- if announce_recipe and recipe_name %}Started preparing {{ recipe_name }}{% else %}Starting your coffee{% endif -%}
+        {%- if announce_recipe and recipe_name %}Started preparing {{ recipe_name }}{% else %}Starting your {{ drink }}{% endif -%}
       {%- endif -%}
     {%- elif trigger.id == 'pouring' -%}
       {%- if lang == 'ar' %}بدأ الصب{% else %}Pouring started{% endif -%}
@@ -315,20 +323,20 @@ variables:
             and trigger.to_state.attributes.get('event_type') == 'brew_done' -%}
       {%- set name = recipe_name if announce_recipe else '' -%}
       {%- if not (announce_recipe or announce_duration) -%}
-        {%- if lang == 'ar' %}قهوتك جاهزة{% else %}Your coffee is ready{% endif %}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
+        {{- ready }}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
       {%- elif lang == 'ar' -%}
-        {%- if name %}انتهى تحضير {{ name }}{% else %}انتهى تحضير قهوتك{% endif %}{% if duration %}، واستغرق {{ duration }}{% endif %}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
+        {%- if name %}انتهى تحضير {{ name }}{% else %}انتهى تحضير {{ drink_ar }}{% endif %}{% if duration %}، واستغرق {{ duration }}{% endif %}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
       {%- else -%}
-        {%- if name %}Finished preparing {{ name }}{% else %}Your coffee is ready{% endif %}{% if duration %}. It took {{ duration }}{% endif %}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
+        {%- if name %}Finished preparing {{ name }}{% else %}{{ ready }}{% endif %}{% if duration %}. It took {{ duration }}{% endif %}{% if tank_line %}. {{ tank_line }}{% endif %}{{ focus_line -}}
       {%- endif -%}
     {#- An empty grinder is the machine's own fault: the fault blueprint speaks
         it the moment the machine reports it, so saying it again here as a
         failed brew would announce one empty hopper twice. -#}
     {%- elif trigger.id == 'failed' and trigger.event.data.get('reason') != 'no_beans' -%}
       {%- if lang == 'ar' -%}
-        {%- if announce_recipe and recipe_name %}تعذر تحضير {{ recipe_name }}، {{ failure }}{% else %}تعذر تحضير قهوتك، {{ failure }}{% endif -%}
+        {%- if announce_recipe and recipe_name %}تعذر تحضير {{ recipe_name }}، {{ failure }}{% else %}تعذر تحضير {{ drink_ar }}، {{ failure }}{% endif -%}
       {%- else -%}
-        {%- if announce_recipe and recipe_name %}Could not brew {{ recipe_name }}: {{ failure }}{% else %}Could not brew your coffee: {{ failure }}{% endif -%}
+        {%- if announce_recipe and recipe_name %}Could not brew {{ recipe_name }}: {{ failure }}{% else %}Could not brew your {{ drink }}: {{ failure }}{% endif -%}
       {%- endif -%}
     {%- elif trigger.id == 'machine_started' -%}
       {%- if lang == 'ar' %}بدأ التحضير{% else %}Brew started{% endif -%}
@@ -395,9 +403,9 @@ variables:
   separate_nearby: "{{ nearby_speakers_input | length > 0 }}"
   home_message: >-
     {%- if trigger.id == 'done_recipe' -%}
-      {%- if lang == 'ar' %}قهوتك جاهزة{% else %}Your coffee is ready{% endif %}{{ focus_line -}}
+      {{- ready }}{{ focus_line -}}
     {%- elif trigger.id == 'failed' -%}
-      {%- if lang == 'ar' %}تعذر تحضير قهوتك، {{ failure }}{% else %}Could not brew your coffee: {{ failure }}{% endif -%}
+      {%- if lang == 'ar' %}تعذر تحضير {{ drink_ar }}، {{ failure }}{% else %}Could not brew your {{ drink }}: {{ failure }}{% endif -%}
     {%- else -%}
       {{ message }}
     {%- endif -%}
@@ -518,8 +526,7 @@ action:
       - action: xbloom.announce
         data:
           message: >-
-            {%- if lang == 'ar' %}قهوتك جاهزة. {% else %}Your coffee is ready. {% endif -%}
-            {{ focus_text }}
+            {{- ready }}. {{ focus_text }}
           method: notify
           targets: []
           tts_engine: ""

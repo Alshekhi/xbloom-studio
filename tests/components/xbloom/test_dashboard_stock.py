@@ -262,3 +262,19 @@ def test_the_opening_settings_are_on_the_bags_tab():
     entities = {c.get("entity") for c in _cards(build.bags_view(build.TEXT["en"]))}
     assert {"number.xbloom_studio_open_bags_at_once", "number.xbloom_studio_rest_after_roasting",
             "number.xbloom_studio_open_bag_fades_after"} <= entities
+
+
+def test_tea_water_is_shown_per_pour_even_with_old_coffee_settings():
+    from jinja2 import Template
+
+    build = _build()
+    attrs = {"cup_type": 4, "dose_g": 5, "pours": [{"volume_ml": 85, "temperature_c": 90}] * 2}
+    for lang in ("en", "ar"):
+        t = build.TEXT[lang]
+        cards = _cards(build.brew_view(t))
+        summary, table = [c["content"] for c in cards if "set rdose" in c.get("content", "")]
+        context = {"state_attr": lambda entity, key: attrs.get(key),
+                   "states": lambda entity: "16" if entity.endswith("ratio") else "3"}
+        shown = Template(summary).render(context)
+        assert t["Kind_tea"] in shown and "170" in shown and t["ratio"] not in shown
+        assert Template(table).render(context).count("85") == 2

@@ -214,11 +214,18 @@ async def test_start_brew_ignores_another_brew_s_events():
     assert facts["outcome"] == "pending" and facts["run_id"] == "mine"
 
 
-async def test_start_brew_without_an_answer_is_pending_not_started():
-    hass = FakeHass(responses={"start_brew": {"run_id": "r1"}})
+@pytest.mark.parametrize("outcome", ["pending", "cancelled"])
+async def test_a_start_without_confirmation_reports_no_applied_overrides(outcome):
+    hass = FakeHass(
+        responses={"start_brew": {"run_id": "r1"}},
+        on_call=lambda h, svc: outcome == "cancelled" and svc == "start_brew" and h.fire(
+            "xbloom_brew_stopped", {"run_id": "r1"}
+        ),
+    )
     with patch.object(tool_xbloom, "BREW_CONFIRM_TIMEOUT_S", 0.01):
-        facts = await ACTIONS["start_brew"].run(_machine(hass), {})
-    assert facts["outcome"] == "pending"
+        facts = await ACTIONS["start_brew"].run(_machine(hass), {"dose": 3})
+    assert facts["outcome"] == outcome
+    assert "overrides_this_brew_only" not in facts
 
 
 @pytest.mark.parametrize("reason, key", [
@@ -782,3 +789,25 @@ async def test_an_answer_that_repeats_a_name_shows_it_as_one_line():
     ):
         answer = await ACTIONS[action].run(_machine(hass), args)
         assert raw not in answer.values() and "Kenya Gold" in answer.values(), action
+
+
+async def test_tea_reports_its_pours_and_only_the_temperature_override():
+    recipe = {"cup_type": 4, "dose_g": 5, "water_ratio": 34,
+              "pours": [{"volume_ml": 85, "temperature_c": 90}] * 2}
+    assert tool_xbloom.recipe_summary(recipe)["water_ml"] == 170
+    hass = FakeHass(
+        states={"select.xbloom_recipe_select": ("Tea", recipe),
+                "binary_sensor.xbloom_recipe_ready": "on", "number.xbloom_brew_dose": "3"},
+        responses={"start_brew": {"run_id": "r1"}, "save_scaled_recipe": {"ok": True, "is_tea": True}},
+        on_call=lambda h, svc: svc == "start_brew" and h.fire(
+            "xbloom_brew_started", {"recipe_name": "Tea", "run_id": "r1", "is_tea": True}
+        ),
+    )
+    machine = _machine(hass)
+    args = {"dose": 3, "ratio": 16, "grind_size": 40, "temperature": 90}
+    assert await ACTIONS["prepare_brew"].run(machine, args) == {
+        "state": "ready", "recipe": "Tea", "temperature": 90}
+    started = await ACTIONS["start_brew"].run(machine, args)
+    assert started["overrides_this_brew_only"] == {"temperature": 90}
+    saved = await ACTIONS["save_scaled_recipe"].run(machine, {**args, "new_name": "Copy"})
+    assert saved == {"saved": True, "new_name": "Copy", "temperature": 90}
