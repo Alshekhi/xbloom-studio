@@ -397,6 +397,9 @@ async def _await_brew_outcome(
 # How often brews waiting for the store are retried, and how long one may
 # wait before a repair says so.
 PENDING_RETRY = timedelta(minutes=5)
+# How long unloading waits for a brew being counted, in seconds: several calls
+# to a slow store, but never a reload that hangs.
+COUNT_SETTLE_S = 60
 # How often the account's Trending, Tea and For You are read again.
 ACCOUNT_REFRESH = timedelta(hours=6)
 PENDING_REPAIR_AFTER = timedelta(hours=1)
@@ -3395,7 +3398,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> b
             await listener.stop()
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Failed to stop live session during unload")
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    lab = getattr(runtime, "coffee_lab", None)
+    if unloaded and lab is not None:
+        # A reload starts another Coffee Lab from the same queue: a brew still
+        # being written here would be written there as well.
+        try:
+            async with asyncio.timeout(COUNT_SETTLE_S):
+                await lab.async_close()
+        except TimeoutError:
+            _LOGGER.warning("Coffee Lab: still counting a brew after %s s; unloading anyway", COUNT_SETTLE_S)
+    return unloaded
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

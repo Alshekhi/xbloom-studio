@@ -134,3 +134,43 @@ async def test_an_edit_leaves_an_unchanged_shop_page_unwritten():
     await flow.async_step_edit_bag({"bag": bag.id})
     await flow.async_step_edit_bag_details({"name": "Kenya", "status": "open"})
     assert "product_url" not in lab.store.async_update_bean.call_args.kwargs
+
+
+async def test_the_form_does_not_undo_a_brew_made_while_it_was_open():
+    lab = await _lab()
+    bag = await _bag(lab, status="unopened", tracked=True, remaining_g=100.0)
+    flow = _flow(lab)
+    await flow.async_step_edit_bag({"bag": bag.id})
+    await lab.async_consume(bean_id=bag.id, grams=18, run_id="r1")
+    # Handed back as it was shown; only the roaster is an edit. The first try
+    # is refused, and the bag is still compared with what was first shown.
+    given = {"status": "unopened", "remaining_g": 100.0, "roaster": "Somewhere"}
+    assert (await flow.async_step_edit_bag_details({"name": "", **given}))["errors"]
+    await flow.async_step_edit_bag_details({"name": "Kenya", **given})
+    after = await lab.store.async_get_bean(bag.id)
+    assert (after.roaster, after.status, after.remaining_g) == ("Somewhere", "open", 82.0)
+
+
+async def test_a_status_and_amount_changed_in_the_form_are_kept():
+    lab = await _lab()
+    bag = await _bag(lab, status="open", tracked=True, remaining_g=100.0)
+    flow = _flow(lab)
+    await flow.async_step_edit_bag({"bag": bag.id})
+    await flow.async_step_edit_bag_details({"name": "Kenya", "status": "archived", "remaining_g": 60.0})
+    after = await lab.store.async_get_bean(bag.id)
+    assert (after.status, after.remaining_g) == ("archived", 60.0)
+
+
+async def test_an_amount_given_for_a_bag_finished_meanwhile_opens_it_and_a_finished_one_stays():
+    lab = await _lab()
+    bag = await _bag(lab, status="open", tracked=True, remaining_g=18.0)
+    flow = _flow(lab)
+    await flow.async_step_edit_bag({"bag": bag.id})
+    await lab.async_consume(bean_id=bag.id, grams=18, run_id="r1")
+    await flow.async_step_edit_bag_details({"name": "Kenya", "status": "open", "remaining_g": 50.0})
+    after = await lab.store.async_get_bean(bag.id)
+    assert (after.status, after.remaining_g) == ("open", 50.0)
+    await flow.async_step_edit_bag({"bag": bag.id})
+    await flow.async_step_edit_bag_details({"name": "Kenya", "status": "finished", "remaining_g": 10.0})
+    after = await lab.store.async_get_bean(bag.id)
+    assert (after.status, after.remaining_g) == ("finished", 10.0)
