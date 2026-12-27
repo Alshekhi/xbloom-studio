@@ -87,14 +87,19 @@ async def test_a_tea_whose_water_cannot_be_sent_is_refused_before_brewing():
         await _start(tea, {})
 
 
-async def test_a_slot_refuses_the_same_unencodable_tea_before_sending():
+@pytest.mark.parametrize("pours, error", [
+    ([_pour(v) for v in (240, 240, 239, 138)], "tea_water_not_encodable"),
+    ([dict(_pour(85), temperature_c=300), _pour(85)], "recipe_not_prepared"),
+    ([_pour("invalid"), _pour(85)], "recipe_not_prepared"),
+])
+async def test_a_slot_refuses_an_unencodable_tea_before_sending(pours, error):
     from .test_held_session import _handlers_with, _machine_in_range, _Session
 
     session = _Session()
     _, entry, handlers = await _handlers_with(session, hass=_make_hass())
-    tea = _tea(pours=[_pour(v) for v in (240, 240, 239, 138)], pour_count=4)
+    tea = _tea(pours=pours, pour_count=len(pours))
     entry.runtime_data.coordinator.data = [tea]
-    with _machine_in_range(), pytest.raises(HomeAssistantError, match="tea_water_not_encodable"):
+    with _machine_in_range(), pytest.raises(HomeAssistantError, match=error):
         await handlers["write_slot"](MagicMock(data={"slot": "A", "recipe_name": tea["name"]}))
     assert not session.sent
 

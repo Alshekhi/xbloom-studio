@@ -2648,7 +2648,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return
 
-        _check_tea_water(recipe)
         ble_name = _resolve_ble_name(entry)
         if not ble_name:
             _LOGGER.error("xbloom.write_slot: BLE name unknown")
@@ -2667,6 +2666,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "xbloom.write_slot: failed to encode slot packet for '%s': %s",
                 recipe_name, err,
             )
+            if is_tea(recipe):
+                with contextlib.suppress(ValueError, TypeError, OverflowError, AttributeError):
+                    _check_tea_water(recipe)
+                raise refuse("recipe_not_prepared", reason=str(err) or type(err).__name__) from err
             return
 
         # While Connect holds the link the write goes over it: a second link
