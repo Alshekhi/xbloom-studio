@@ -803,15 +803,17 @@ async def test_tool_checks_pauses_before_the_builder_can_shorten_them(cup, pause
         assert json.loads(hass.calls[0][2]["pours_json"]) == args["pours"]
 
 
-async def test_tool_edit_updates_an_imported_teas_ratio():
+@pytest.mark.parametrize("cup", [2, 4])
+async def test_tool_edit_updates_an_imported_teas_ratio(cup):
     from .test_tea import _tea
 
-    tea = _tea(share_url="", water_ratio=34)
+    tea = _tea(share_url="", water_ratio=34, cup_type=cup, grinder_size_enabled=1)
     hass = FakeHass(responses={"list_recipes": {"recipes": [tea]}, "get_recipe": {"recipe": tea}})
-    args = {"name": tea["name"], "pours": [{"volume_ml": 100}] * 2}
+    args = {"name": tea["name"], "cup_type": "Tea", "pours": [{"volume_ml": 100}] * 2}
     await ACTIONS["edit_recipe"].run(_machine(hass), args)
     saved = json.loads(hass.calls[-1][2]["recipe_json"])
     assert saved["ratio"] == "1:40" and saved["share_url"] == ""
+    assert saved["grinder_size_enabled"] == 2
 
 
 async def test_tea_reports_its_pours_and_only_the_temperature_override():

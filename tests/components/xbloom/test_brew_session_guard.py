@@ -203,36 +203,36 @@ async def test_stop_brew_cancels_active_task():
         assert brew_task.cancelled()
 
 
-async def test_a_brew_still_heard_from_is_not_replaced():
+@pytest.mark.parametrize("tea", [False, True])
+async def test_a_brew_still_heard_from_is_not_replaced(machine, tea):
     from homeassistant.exceptions import HomeAssistantError
-    clock = {"t": 1000.0}
-    hass, entry = _make_hass(clock), _Entry()
-    with patch("custom_components.xbloom._resolve_ble_device",
-               AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
-         patch("xbloom.ble.XBloomBleClient", _FakeBle):
-        handlers = await _setup_and_get_handlers(hass, entry)
+    from .test_tea import _tea, _pour
+
+    recipe = _tea(name=_RECIPE["name"], pours=[dict(_pour(85), pause_s=120), _pour(85)]) if tea else _RECIPE
+    clock, _, entry, handlers, hear = await _brewing(recipe)
+    clock["t"] += 120
+    await hear({"cmd": 8023, "activity": 35 if tea else 34})
+    if tea:
+        clock["t"] += 100
+    with pytest.raises(HomeAssistantError) as refused:
         await handlers["start_brew"](MagicMock(data={}))
-        for _ in range(5):
-            await asyncio.sleep(0)
-        clock["t"] += 120
-        await _FakeBle.instances[0].on_event({"cmd": 8023, "activity": 34})
-        with pytest.raises(HomeAssistantError) as refused:
-            await handlers["start_brew"](MagicMock(data={}))
-        assert refused.value.translation_key == "brew_under_way"
-        [task] = entry.tasks
-        assert not task.done()
-        # Its end went unheard: the done screen, then nothing but the scale.
-        await _FakeBle.instances[0].on_event({"cmd": 8023, "activity": 36})
-        await _FakeBle.instances[0].on_event({"cmd": 20501, "weight_g": 250.0})
-        await handlers["start_brew"](MagicMock(data={}))
-        assert len(entry.tasks) == 2
-        entry.tasks[1].cancel()
+    assert refused.value.translation_key == "brew_under_way"
+    [task] = entry.tasks
+    assert not task.done()
+    # Its end went unheard: the done screen, then nothing but the scale.
+    await hear({"cmd": 8023, "activity": 36})
+    await hear({"cmd": 20501, "weight_g": 250.0})
+    await handlers["start_brew"](MagicMock(data={}))
+    assert len(entry.tasks) == 2
+    entry.tasks[1].cancel()
 
 
-async def _brewing():
+async def _brewing(recipe=None):
     clock = {"t": 1000.0}
     hass, entry = _make_hass(clock), _Entry()
     handlers = await _setup_and_get_handlers(hass, entry)
+    if recipe:
+        entry.runtime_data.coordinator.data = [recipe]
     await handlers["start_brew"](MagicMock(data={}))
     for _ in range(5):
         await asyncio.sleep(0)

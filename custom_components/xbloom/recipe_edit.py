@@ -17,7 +17,7 @@ _WATER = ("ratio", "water_ratio")
 
 
 def set_tea_water(recipe: dict[str, Any]) -> None:
-    """An edited tea tells the library its new ratio even on an imported recipe."""
+    """Imports have share_url even when empty and store the denominator, local teas store ml."""
     from .water import recipe_water_ml
 
     dose = recipe.get("dose_g")

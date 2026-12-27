@@ -39,6 +39,7 @@ from .coffee_lab.models import KINDS
 from .coffee_lab.models import STATUSES
 from .recipe_edit import edited, set_tea_water
 from .tool_common import water_ratio
+from .water import recipe_water_ml
 from .const import (
     CONF_BLE_ADDRESS,
     CONF_BLE_NAME,
@@ -329,14 +330,6 @@ def _ratio_options() -> list[str]:
     r = spec.RATIO_DENOM
     count = int(round((r.max - r.min) / r.step)) + 1
     return [denom_to_ratio_str(r.min + r.step * i) for i in range(count)]
-
-
-# Per-cup dose stepper bounds (min, max, step, default), keyed by label —
-# derived from the spec so the UI and the validator share one dose table.
-_CUP_DOSE_UI = {
-    c.label: (c.dose.min, c.dose.max, c.dose.step, c.dose.default)
-    for c in spec.CUP_TYPES
-}
 
 
 # --------------------------------------------------------------------- #
@@ -997,23 +990,18 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         """Step 2 of create — brew params with cup-locked dose stepper."""
         errors: dict[str, str] = {}
         cup_label = self._draft.get("cup_type_label", spec.DEFAULT_CUP_LABEL)
-        tea = spec.CUP_LABEL_TO_API.get(cup_label) == spec.TEA_CUP_API
-        dose_min, dose_max, dose_step, dose_default = _CUP_DOSE_UI.get(
-            cup_label, _CUP_DOSE_UI["Other"]
-        )
-        dose_rng = spec.NumRange(dose_min, dose_max, dose_step, dose_default, "g")
+        cup = spec.CUP_LABEL_TO_API[cup_label]
+        tea = cup == spec.TEA_CUP_API
+        dose_rng = spec.CUP_DOSE[cup]
 
         if user_input is not None:
             if tea:
-                self._draft.setdefault("ratio", "1:16")
+                self._draft.setdefault("ratio", denom_to_ratio_str(spec.RATIO_DENOM.default))
                 for key in ("grind_size", "grinder_speed_rpm"):
                     self._draft.setdefault(key, spec.field(key).default)
             else:
-                self._draft.update({
-                    "ratio": str(user_input["ratio"]),
-                    "grind_size": float(user_input["grind_size"]),
-                    "grinder_speed_rpm": int(user_input["grinder_speed_rpm"]),
-                })
+                self._draft.update(ratio=str(user_input["ratio"]), grind_size=float(user_input["grind_size"]),
+                                   grinder_speed_rpm=int(user_input["grinder_speed_rpm"]))
             self._draft.update({
                 "dose_g": float(user_input["dose_g"]),
                 "pour_count": int(user_input["pour_count"]),
@@ -1038,7 +1026,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 new_pour_count = self._draft["pour_count"]
                 if tea and old_pours:
                     if old_pour_count != new_pour_count:
-                        total = sum(p["volume_ml"] for p in old_pours)
+                        total = recipe_water_ml(self._draft)
                         self._draft["pours"] = self._auto_fill_pours({
                             **self._draft, "ratio": denom_to_ratio_str(total / self._draft["dose_g"]),
                         })
@@ -1061,7 +1049,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         d = self._draft or {}
         bypass_enabled = d.get("bypass_water_enabled", False)
         schema_fields: dict = {
-            vol.Required("dose_g", default=d.get("dose_g", dose_default)): _num_selector(dose_rng),
+            vol.Required("dose_g", default=d.get("dose_g", dose_rng.default)): _num_selector(dose_rng),
         }
         if not tea:
             schema_fields.update({
@@ -1175,16 +1163,18 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 f"pour_{i}_vib_after",
                 default=(p["agitate_after"] == 1),
             )] = selector.BooleanSelector()
-        current_total = round(sum(p["volume_ml"] for p in self._draft["pours"]), 1)
-        ratio_denom = float(self._draft["ratio"].split(":", 1)[1])
-        total_ml = current_total if tea else round(self._draft["dose_g"] * ratio_denom, 1)
+        target = ""
+        if not tea:
+            ratio = float(self._draft["ratio"].split(":", 1)[1])
+            dose = self._draft["dose_g"]
+            target = f" / {round(dose * ratio, 1):g} ml ({dose:g} g × {ratio:g})"
         return self.async_show_form(
             step_id="create_recipe_pours",
             data_schema=vol.Schema(fields),
             errors=errors,
             description_placeholders={
-                "total_ml": str(total_ml),
-                "current_total_ml": str(current_total),
+                "total_ml": str(round(recipe_water_ml(self._draft), 1)),
+                "target": target,
             },
         )
 

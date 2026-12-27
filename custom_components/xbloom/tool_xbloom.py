@@ -558,8 +558,11 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         ]
         updated["pours"] = merged
         updated["pour_count"] = len(merged)
-        if updated.get("cup_type") == spec.TEA_CUP_API and (
-            [p.get("volume_ml") for p in merged] != [p.get("volume_ml") for p in existing]
+    if updated.get("cup_type") == spec.TEA_CUP_API:
+        updated["grinder_size_enabled"] = _OFF
+        if recipe.get("cup_type") != spec.TEA_CUP_API or (
+            [p.get("volume_ml") for p in updated.get("pours") or []]
+            != [p.get("volume_ml") for p in recipe.get("pours") or []]
         ):
             set_tea_water(updated)
     updated.update(_bypass_fields(args))

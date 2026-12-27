@@ -105,7 +105,7 @@
       },
       "create_recipe_pours": {
         "title": "Set the pours",
-        "description": "Current total: {current_total_ml} ml. For tea, set each pour independently. For coffee, the target is dose × ratio ({total_ml} ml).",
+        "description": "Water in all pours: {total_ml} ml{target}. Coffee pours must add up to the target. For tea, choose each volume independently.",
         "data": {
           "pour_0_volume_ml": "Bloom: volume (ml)",
           "pour_0_temperature_c": "Bloom: temperature (°C)",
@@ -279,7 +279,7 @@
       },
       "create_recipe_brew": {
         "title": "Brew parameters",
-        "description": "Cup type: {cup}. The cup sets the dose range. Tea uses the water in each pour. For coffee, choose a ratio from 1:5 to 1:25 in steps of 0.5.",
+        "description": "Cup type: {cup}. The cup sets the dose range. Choose how many pours to use.",
         "data": {
           "dose_g": "Dose (g)",
           "ratio": "Ratio (1:N)",
