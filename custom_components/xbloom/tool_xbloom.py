@@ -44,6 +44,7 @@ from .community import HUB_LONG, hub_share_url, hub_text, hub_texts
 from .coffee_lab.lab import CoffeeLab
 from .const import DOMAIN
 from .prepare import changes_from_recipe, moved_temperature
+from .recipe_edit import set_tea_water
 from .tool_common import (
     Spec, check_arguments as _check, check_temperature, describe as _describe, fail,
     first_pour_temperature, refuse, snapped_ratio,
@@ -501,9 +502,12 @@ async def build_recipe(machine: Machine, args: dict[str, Any], save: bool) -> di
     if args.get("speed") is not None:
         data["grinder_speed_rpm"] = args["speed"]
     if args.get("pours"):
-        data["pours_json"] = json.dumps(
-            [_pour_for_machine(p) for p in args["pours"]], ensure_ascii=False
-        )
+        pours = [_pour_for_machine(p) for p in args["pours"]]
+        if data.get("cup_type") != spec.TEA_CUP_API:
+            for i, pour in enumerate(pours):
+                if pour.get("pause_s", 0) > spec.field("pour_pause_s").max:
+                    return {"saved": False, "errors": {f"pours.{i}.pause_s": "pause_out_of_range"}}
+        data["pours_json"] = json.dumps(pours, ensure_ascii=False)
     response = await machine.ask("build_recipe", data)
     if refused := _validation(response):
         return refused
@@ -543,6 +547,8 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         updated["grind_size"] = updated["grinder_size"] = args["grind_size"]
     if args.get("speed") is not None:
         updated["grinder_speed_rpm"] = updated["rpm"] = args["speed"]
+    if args.get("cup_type") is not None:
+        updated["cup_type"] = _cup_api(args["cup_type"])
     if args.get("pours"):
         # A supplied pour replaces only the fields it names.
         existing = list(updated.get("pours") or [])
@@ -552,8 +558,10 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         ]
         updated["pours"] = merged
         updated["pour_count"] = len(merged)
-    if args.get("cup_type") is not None:
-        updated["cup_type"] = _cup_api(args["cup_type"])
+        if updated.get("cup_type") == spec.TEA_CUP_API and (
+            [p.get("volume_ml") for p in merged] != [p.get("volume_ml") for p in existing]
+        ):
+            set_tea_water(updated)
     updated.update(_bypass_fields(args))
     if args.get("new_name"):
         updated["name"] = args["new_name"]
@@ -1130,7 +1138,7 @@ ACTIONS: dict[str, Spec] = {
         lambda m, a: build_recipe(m, a, True),
         "build and save a recipe (dose, ratio, grind_size, speed, cup_type, "
         "pour_count, pours, bypass_*). Temperature and pattern go on each pour. "
-        "Pour volumes are moved to total dose x ratio; `adjustments` says what "
+        "Tea keeps its pours. Coffee pours are scaled to dose x ratio; `adjustments` says what "
         "moved. A recipe the machine cannot run comes back as `errors`",
         ("name",),
     ),
@@ -1298,9 +1306,9 @@ POUR_FIELDS: dict[str, tuple[Any, str]] = {
     "pattern": (vol.In(list(spec.PATTERN_NAMES)), "How the water is poured."),
     "pause_s": (
         vol.All(vol.Coerce(int), vol.Range(
-            min=int(spec.field("pour_pause_s").min), max=int(spec.field("pour_pause_s").max),
+            min=int(spec.TEA_POUR_PAUSE_S.min), max=int(spec.TEA_POUR_PAUSE_S.max),
         )),
-        "Seconds to wait after this pour, a whole number.",
+        "Whole seconds after this pour, 0 to 59 for coffee or 0 to 120 for tea.",
     ),
     "agitate_before": (bool, "Vibrate the dripper before this pour."),
     "agitate_after": (bool, "Vibrate the dripper after this pour."),

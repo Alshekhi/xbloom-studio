@@ -52,7 +52,9 @@ the recipe still needs.
   water before it runs out. If it does run out, the machine pauses mid-pour
   and waits. Add water, then press the machine's right knob: water alone does
   not resume it. **Brew Paused** is on meanwhile, with `reason: water`, and the
-  wait does not count towards the brew's ten minutes, for up to an hour.
+  wait does not count towards the brew timeout, for up to an hour.
+  Home Assistant allows ten minutes plus the programmed pour times and
+  pauses for tea. A reconnect keeps the original deadline.
 - **Already low when you start:** the machine refuses a recipe that needs more
   water than it has left, before anything is ground, and the brew fails with
   how much water the recipe needs. A recipe it accepts will finish.

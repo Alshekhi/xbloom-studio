@@ -107,6 +107,32 @@ async def test_a_brew_reconnected_mid_pour_completes_as_usual():
     assert entry.runtime_data.brew_reconnecting is False
 
 
+async def test_tea_reconnect_uses_the_time_left_in_the_same_window():
+    from .test_tea import _tea, _pour
+
+    tea = _tea(pours=[dict(_pour(240), flow_rate=3, pause_s=120) for _ in range(9)], pour_count=9)
+    hass, entry = _make_hass(), _Entry()
+    windows = []
+
+    async def wait(link, timeout):
+        windows.append(timeout)
+        if link.first:
+            hass.loop.time = lambda: 1700.0
+            link.link_lost = True
+            return False
+        return True
+
+    with patch("custom_components.xbloom._resolve_ble_device", AsyncMock(return_value=MagicMock())), \
+         patch("xbloom.ble.XBloomBleClient", _Link), patch.object(_Link, "wait_for_completion", wait):
+        handlers = await _setup_and_get_handlers(hass, entry)
+        entry.runtime_data.coordinator.data = [tea]
+        await handlers["start_brew"](MagicMock(data={"recipe_name": tea["name"]}))
+        await asyncio.wait_for(entry.tasks[0], timeout=2)
+    assert windows == [2400, 1700]
+    assert _fired(hass, "xbloom_brew_completed")
+    assert not _fired(hass, "xbloom_brew_timeout")
+
+
 @pytest.mark.parametrize("status", [DONE, HOME])
 async def test_a_brew_found_over_on_reconnect_was_made(status):
     _Link.status = status

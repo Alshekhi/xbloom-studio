@@ -105,7 +105,7 @@
       },
       "create_recipe_pours": {
         "title": "Set the pours",
-        "description": "Target: {total_ml} ml ({dose} g × {ratio}). Each pour is pre-filled at {per_pour_ml} ml. Current total: {current_total_ml} ml. The pours must add up to exactly {total_ml} ml, or the recipe is rejected.",
+        "description": "Current total: {current_total_ml} ml. For tea, set each pour independently. For coffee, the target is dose × ratio ({total_ml} ml).",
         "data": {
           "pour_0_volume_ml": "Bloom: volume (ml)",
           "pour_0_temperature_c": "Bloom: temperature (°C)",
@@ -279,7 +279,7 @@
       },
       "create_recipe_brew": {
         "title": "Brew parameters",
-        "description": "Cup type: {cup}. The dose is limited to that cup's range. Ratio is the brew ratio 1:N (5–25, in steps of 0.5).",
+        "description": "Cup type: {cup}. The cup sets the dose range. Tea uses the water in each pour. For coffee, choose a ratio from 1:5 to 1:25 in steps of 0.5.",
         "data": {
           "dose_g": "Dose (g)",
           "ratio": "Ratio (1:N)",
@@ -417,7 +417,7 @@
       "volume_total_mismatch": "The pour volumes must add up to dose × ratio (within 1 ml).",
       "temp_out_of_range": "Pour temperature must be whole degrees from 40 to 95, or 20 for RT and 98 for BP.",
       "flow_out_of_range": "Flow rate must be between 3.0 and 3.5 ml/s.",
-      "pause_out_of_range": "Pause must be between 0 and 59 seconds.",
+      "pause_out_of_range": "Pause must be between 0 and 59 seconds for coffee or 0 and 120 seconds for tea.",
       "pattern_invalid": "Pattern must be Centered, Circular, or Spiral.",
       "bypass_volume_required": "Enter a bypass water volume, or turn bypass water off.",
       "bypass_temp_required": "Enter a bypass water temperature, or turn bypass water off.",

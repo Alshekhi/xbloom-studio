@@ -87,6 +87,18 @@ async def test_a_tea_whose_water_cannot_be_sent_is_refused_before_brewing():
         await _start(tea, {})
 
 
+async def test_a_slot_refuses_the_same_unencodable_tea_before_sending():
+    from .test_held_session import _handlers_with, _machine_in_range, _Session
+
+    session = _Session()
+    _, entry, handlers = await _handlers_with(session, hass=_make_hass())
+    tea = _tea(pours=[_pour(v) for v in (240, 240, 239, 138)], pour_count=4)
+    entry.runtime_data.coordinator.data = [tea]
+    with _machine_in_range(), pytest.raises(HomeAssistantError, match="tea_water_not_encodable"):
+        await handlers["write_slot"](MagicMock(data={"slot": "A", "recipe_name": tea["name"]}))
+    assert not session.sent
+
+
 async def test_a_tea_takes_the_temperature_override():
     _, sent = await _start(_tea(), {"temperature": 90.0})
     assert [p["temperature_c"] for p in sent["pours"]] == [90.0, 90.0]

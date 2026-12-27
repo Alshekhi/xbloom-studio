@@ -37,7 +37,7 @@ from .coffee_lab import actions as coffee_lab_actions
 from .coffee_lab.entities import bag_labels
 from .coffee_lab.models import KINDS
 from .coffee_lab.models import STATUSES
-from .recipe_edit import edited
+from .recipe_edit import edited, set_tea_water
 from .tool_common import water_ratio
 from .const import (
     CONF_BLE_ADDRESS,
@@ -997,16 +997,25 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         """Step 2 of create — brew params with cup-locked dose stepper."""
         errors: dict[str, str] = {}
         cup_label = self._draft.get("cup_type_label", spec.DEFAULT_CUP_LABEL)
+        tea = spec.CUP_LABEL_TO_API.get(cup_label) == spec.TEA_CUP_API
         dose_min, dose_max, dose_step, dose_default = _CUP_DOSE_UI.get(
             cup_label, _CUP_DOSE_UI["Other"]
         )
+        dose_rng = spec.NumRange(dose_min, dose_max, dose_step, dose_default, "g")
 
         if user_input is not None:
+            if tea:
+                self._draft.setdefault("ratio", "1:16")
+                for key in ("grind_size", "grinder_speed_rpm"):
+                    self._draft.setdefault(key, spec.field(key).default)
+            else:
+                self._draft.update({
+                    "ratio": str(user_input["ratio"]),
+                    "grind_size": float(user_input["grind_size"]),
+                    "grinder_speed_rpm": int(user_input["grinder_speed_rpm"]),
+                })
             self._draft.update({
                 "dose_g": float(user_input["dose_g"]),
-                "ratio": str(user_input["ratio"]),
-                "grind_size": float(user_input["grind_size"]),
-                "grinder_speed_rpm": int(user_input["grinder_speed_rpm"]),
                 "pour_count": int(user_input["pour_count"]),
                 "bypass_water_enabled": bool(
                     user_input.get("enable_bypass_water", False)
@@ -1014,6 +1023,8 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 "bypass_volume_ml": user_input.get("bypass_volume_ml"),
                 "bypass_temp_c": user_input.get("bypass_temp_c"),
             })
+            if tea and not dose_rng.contains(self._draft["dose_g"]):
+                errors["dose_g"] = "dose_out_of_range_for_cup"
             if self._draft["pour_count"] < 1:
                 errors["pour_count"] = "pour_count_mismatch"
             if self._draft["bypass_water_enabled"]:
@@ -1025,7 +1036,13 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 old_pours = self._draft.get("pours") or []
                 old_pour_count = len(old_pours)
                 new_pour_count = self._draft["pour_count"]
-                if self._same_water():
+                if tea and old_pours:
+                    if old_pour_count != new_pour_count:
+                        total = sum(p["volume_ml"] for p in old_pours)
+                        self._draft["pours"] = self._auto_fill_pours({
+                            **self._draft, "ratio": denom_to_ratio_str(total / self._draft["dose_g"]),
+                        })
+                elif self._same_water():
                     pass   # a new name or grind moves no water
                 elif not old_pours or old_pour_count != new_pour_count:
                     # No pours yet or count changed — full recalculate.
@@ -1043,19 +1060,23 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         # Use draft values as defaults so edits pre-fill current recipe values.
         d = self._draft or {}
         bypass_enabled = d.get("bypass_water_enabled", False)
-        dose_rng = spec.NumRange(dose_min, dose_max, dose_step, dose_default, "g")
         schema_fields: dict = {
             vol.Required("dose_g", default=d.get("dose_g", dose_default)): _num_selector(dose_rng),
-            vol.Required("ratio", default=d.get("ratio", "1:16")): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=_ratio_options(), mode="dropdown",
-                )
-            ),
-            vol.Required("grind_size", default=d.get("grind_size", spec.field("grind_size").default)): _num_selector(spec.field("grind_size")),
-            vol.Required("grinder_speed_rpm", default=d.get("grinder_speed_rpm", spec.field("grinder_speed_rpm").default)): _num_selector(spec.field("grinder_speed_rpm")),
+        }
+        if not tea:
+            schema_fields.update({
+                vol.Required("ratio", default=d.get("ratio", "1:16")): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_ratio_options(), mode="dropdown",
+                    )
+                ),
+                vol.Required("grind_size", default=d.get("grind_size", spec.field("grind_size").default)): _num_selector(spec.field("grind_size")),
+                vol.Required("grinder_speed_rpm", default=d.get("grinder_speed_rpm", spec.field("grinder_speed_rpm").default)): _num_selector(spec.field("grinder_speed_rpm")),
+            })
+        schema_fields.update({
             vol.Required("pour_count", default=d.get("pour_count", spec.field("pour_count").default)): _num_selector(spec.field("pour_count")),
             vol.Required("enable_bypass_water", default=bypass_enabled): selector.BooleanSelector(),
-        }
+        })
         if bypass_enabled:
             schema_fields[vol.Optional("bypass_volume_ml", default=d.get("bypass_volume_ml", vol.UNDEFINED))] = _num_selector(spec.field("bypass_volume_ml"))
             schema_fields[vol.Optional("bypass_temp_c", default=d.get("bypass_temp_c", vol.UNDEFINED))] = _num_selector(spec.field("bypass_temp_c"))
@@ -1078,6 +1099,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         assert self._draft is not None, "Draft missing — restart create flow"
         errors: dict[str, str] = {}
         pours_now = self._draft["pours"]
+        tea = spec.CUP_LABEL_TO_API[self._draft["cup_type_label"]] == spec.TEA_CUP_API
 
         if user_input is not None:
             new_pours: list[dict] = []
@@ -1097,14 +1119,17 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
             candidate = self._build_recipe(self._draft, new_pours)
             found = validate_recipe(candidate)
             stored = self._draft.get("stored")
+            same_water = self._same_water(new_pours)
             if stored is not None:
-                same_water = self._same_water(new_pours)
                 if same_water and found.get("pours") == "volume_total_mismatch":
                     # Its pours never added up to a round ratio, and still do not.
                     del found["pours"]
                 candidate = edited(stored, candidate, same_water=same_water)
             errors = self._map_errors_to_form(found)
             if not errors:
+                if tea and (not same_water or stored.get("cup_type") != spec.TEA_CUP_API):
+                    candidate["grinder_size_enabled"] = 2
+                    set_tea_water(candidate)
                 coordinator = self.config_entry.runtime_data.coordinator
                 if self._draft.get("edit_existing"):
                     await coordinator.async_replace_recipe(candidate)
@@ -1121,6 +1146,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
             self._draft["pours"] = new_pours
 
         fields: dict = {}
+        pause_range = spec.TEA_POUR_PAUSE_S if tea else spec.field("pour_pause_s")
         for i, p in enumerate(self._draft["pours"]):
             fields[vol.Required(f"pour_{i}_volume_ml", default=p["volume_ml"])] = (
                 _num_selector(spec.field("pour_volume_ml"))
@@ -1139,7 +1165,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 _num_selector(spec.field("pour_flow_rate"))
             )
             fields[vol.Required(f"pour_{i}_pause_s", default=p["pause_s"])] = (
-                _num_selector(spec.field("pour_pause_s"))
+                _num_selector(pause_range)
             )
             fields[vol.Required(
                 f"pour_{i}_vib_before",
@@ -1149,26 +1175,15 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 f"pour_{i}_vib_after",
                 default=(p["agitate_after"] == 1),
             )] = selector.BooleanSelector()
+        current_total = round(sum(p["volume_ml"] for p in self._draft["pours"]), 1)
         ratio_denom = float(self._draft["ratio"].split(":", 1)[1])
-        total_ml = round(float(self._draft["dose_g"]) * ratio_denom, 1)
-        n = max(1, len(self._draft["pours"]))
-        per_pour_ml = round(total_ml / n, 1)
-        # Compute the current running total so the description can show it
-        # when the user has tweaked values (and especially after a mismatch error).
-        current_total = round(
-            sum(float(p.get("volume_ml", 0) or 0) for p in self._draft["pours"]
-                if isinstance(p, dict)),
-            1,
-        )
+        total_ml = current_total if tea else round(self._draft["dose_g"] * ratio_denom, 1)
         return self.async_show_form(
             step_id="create_recipe_pours",
             data_schema=vol.Schema(fields),
             errors=errors,
             description_placeholders={
                 "total_ml": str(total_ml),
-                "dose": str(self._draft["dose_g"]),
-                "ratio": self._draft["ratio"],
-                "per_pour_ml": str(per_pour_ml),
                 "current_total_ml": str(current_total),
             },
         )
