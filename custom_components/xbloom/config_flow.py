@@ -347,6 +347,9 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         self._pending_login: dict | None = None
         self._reconcile_count: int = 0
         self._bag_id: str | None = None
+        # The bag as its form first showed it: what the form gives back
+        # unchanged is not an edit, though a brew may have changed it since.
+        self._bag_shown: Any = None
         self._coffee_lab: dict[str, Any] = {}
 
     async def async_step_init(
@@ -612,7 +615,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         if not beans:
             return self.async_abort(reason="no_bags")
         if user_input is not None:
-            self._bag_id = user_input["bag"]
+            self._bag_id, self._bag_shown = user_input["bag"], None
             return await self.async_step_edit_bag_details()
         return self.async_show_form(
             step_id="edit_bag",
@@ -625,6 +628,7 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
         """Correct a bag. A new amount starts counting it from there."""
         lab = self.config_entry.runtime_data.coffee_lab
         bean = await lab.store.async_get_bean(self._bag_id)
+        shown = self._bag_shown = self._bag_shown or bean
         errors: dict[str, str] = {}
         if user_input is not None:
             name = str(user_input.get("name", "")).strip()
@@ -654,8 +658,10 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 kind = user_input.get("kind", bean.kind)
                 # Between pods and grams the old amount no longer holds.
                 cleared = coffee_lab_actions.kind_changes(bean, kind)
-                await lab.store.async_update_bean(
-                    bean.id, name=name, status=user_input["status"],
+                if user_input["status"] != shown.status:
+                    details["status"] = user_input["status"]
+                await lab.async_change_bag(
+                    bean.id, name=name,
                     bag_size_g=user_input.get("bag_size_g"), kind=kind,
                     **details, **cleared,
                 )
@@ -663,13 +669,15 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 untracked = bool(cleared) or not bean.tracked
                 if kind == "xpod":
                     if user_input.get("pods") not in (None, "") and (
-                        int(user_input["pods"]) != bean.pods_left or untracked
+                        int(user_input["pods"]) != shown.pods_left or untracked
                     ):
-                        await lab.async_start_tracking(bean.id, pods=int(user_input["pods"]))
+                        await lab.async_start_tracking(
+                            bean.id, pods=int(user_input["pods"]), reopen=user_input["status"] != "finished")
                 elif user_input.get("remaining_g") not in (None, "") and (
-                    user_input["remaining_g"] != bean.remaining_g or untracked
+                    user_input["remaining_g"] != shown.remaining_g or untracked
                 ):
-                    await lab.async_start_tracking(bean.id, float(user_input["remaining_g"]))
+                    await lab.async_start_tracking(
+                        bean.id, float(user_input["remaining_g"]), reopen=user_input["status"] != "finished")
                 return self.async_create_entry(title="", data={"_bag_edited": bean.id})
         current = coffee_lab_actions.bean_facts(bean)
         return self.async_show_form(

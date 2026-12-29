@@ -6,6 +6,7 @@ dashboard all show at once. Names and states are translation keys.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -26,9 +27,13 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 
 from ..tool_common import refuse
-from ..const import DOMAIN, SIGNAL_COFFEE_LAB_HISTORY, SIGNAL_COFFEE_LAB_STOCK, SIGNAL_COFFEE_LAB_UPDATED
+from ..const import (
+    DOMAIN, SIGNAL_COFFEE_LAB_HISTORY, SIGNAL_COFFEE_LAB_MANUAL, SIGNAL_COFFEE_LAB_STOCK,
+    SIGNAL_COFFEE_LAB_UPDATED,
+)
 from . import actions
 from .lab import CoffeeLab, focus_text
+from .reread import Rereads
 from .store import UnknownBean
 from .inventory import kind_of_cup
 from .models import BUY_AGAIN, ISSUES, KINDS, VERDICTS, Bean
@@ -84,9 +89,11 @@ class CoffeeLabEntity(Entity):
         self._attr_translation_key = f"coffee_lab_{key}"
         self._attr_unique_id = f"xbloom_coffee_lab_{key}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "xbloom_studio")})
+        self._rereads = Rereads(self._async_read_and_write)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self.async_on_remove(self._rereads.stop)
         self.async_on_remove(
             async_dispatcher_connect(self.hass, SIGNAL_COFFEE_LAB_UPDATED, self._changed)
         )
@@ -94,7 +101,7 @@ class CoffeeLabEntity(Entity):
 
     @callback
     def _changed(self) -> None:
-        self.hass.async_create_task(self._async_read_and_write())
+        self._rereads.request(self.hass)
 
     async def _async_read_and_write(self) -> None:
         # A store that cannot be reached (Notion answering too slowly, say)
@@ -539,7 +546,10 @@ class FinishChoiceSelect(CoffeeLabEntity, SelectEntity):
 
 async def _chosen_open_bag(lab: CoffeeLab) -> Bean | None:
     """The bag chosen on the Bags tab, while it is still an open coffee bag."""
-    chosen = lab.finish_choice
+    return await _open_bag(lab, lab.finish_choice)
+
+
+async def _open_bag(lab: CoffeeLab, chosen: str | None) -> Bean | None:
     if chosen is None:
         return None
     try:
@@ -563,6 +573,8 @@ class ChosenBagGramsNumber(CoffeeLabEntity, NumberEntity):
         super().__init__(lab, "chosen_bag_grams")
         self.entity_id = "number.xbloom_studio_grams_left_in_bag"
         self._has_bag = False
+        self._weighing = asyncio.Lock()
+        self._asked: dict[str | None, int] = {}
 
     @property
     def available(self) -> bool:
@@ -575,11 +587,18 @@ class ChosenBagGramsNumber(CoffeeLabEntity, NumberEntity):
         self._attr_native_value = bean.remaining_g if bean is not None and bean.tracked else None
 
     async def async_set_native_value(self, value: float) -> None:
-        bean = await _chosen_open_bag(self.lab)
-        if bean is None:
-            raise refuse("finish_none_chosen")
-        # The action's own checks: one way to weigh a bag.
-        await actions.start_tracking(self.lab, {"bean_id": bean.id, "grams": value})
+        # One write at a time, and only each bag's newest amount: stepped
+        # quickly, an older one sent late would otherwise be what it keeps.
+        chosen = self.lab.finish_choice
+        self._asked[chosen] = asked = self._asked.get(chosen, 0) + 1
+        async with self._weighing:
+            if asked != self._asked[chosen]:
+                return
+            bean = await _open_bag(self.lab, chosen)
+            if bean is None:
+                raise refuse("finish_none_chosen")
+            # The action's own checks: one way to weigh a bag.
+            await actions.start_tracking(self.lab, {"bean_id": bean.id, "grams": value})
 
 
 class FinishChosenButton(CoffeeLabEntity, ButtonEntity):
@@ -645,7 +664,16 @@ class LastCountSensor(CoffeeLabEntity, SensorEntity):
 # ── Manual brews ─────────────────────────────────────────────────────────────
 
 
-class ManualDoseNumber(CoffeeLabEntity, NumberEntity):
+class _ManualEntity(CoffeeLabEntity):
+    """Set by hand and kept in the lab: re-read when either one is set."""
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_COFFEE_LAB_MANUAL, self._changed))
+
+
+class ManualDoseNumber(_ManualEntity, NumberEntity):
     """The dose of a brew made without the xBloom, before it is recorded."""
 
     _attr_native_min_value = 1
@@ -665,7 +693,7 @@ class ManualDoseNumber(CoffeeLabEntity, NumberEntity):
         await self.lab.async_set_manual_dose(value)
 
 
-class ManualBrewerSelect(CoffeeLabEntity, SelectEntity):
+class ManualBrewerSelect(_ManualEntity, SelectEntity):
     """What made a brew recorded without the xBloom: the person's own brewers,
     as set in Configure, and `other`."""
 

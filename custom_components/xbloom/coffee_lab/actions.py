@@ -542,7 +542,7 @@ async def update_bean(lab: CoffeeLab, args: dict[str, Any]) -> dict[str, Any]:
                    changes.get("altitude_max_m", bean.altitude_max_m))
     # The hub names coffee's countries and processes; a tea's are its own.
     checked = await in_hub_words(lab, changes) if changes.get("kind", bean.kind) != "tea" else {}
-    updated = await lab.store.async_update_bean(bean.id, **changes)
+    updated = await lab.async_change_bag(bean.id, **changes)
     lab.on_change()
     return {"updated": bean_facts(updated), **checked}
 

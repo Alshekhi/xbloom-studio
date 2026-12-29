@@ -9,7 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -276,6 +277,17 @@ def _grams(value: Any) -> float | None:
         return None
 
 
+def _takes_from(entry: dict[str, Any], bean: Bean) -> bool:
+    """Whether a waiting brew is still to be taken from this bag."""
+    args = entry["args"]
+    if entry["kind"] != "brew" or entry.get("bag") or args.get("unattributed") or args.get("bean_id") != bean.id:
+        return False
+    # Charged to another kind of item, it is left for the count to flag.
+    if kind_of_cup(args.get("cup_type")) != bean.kind:
+        return False
+    return bean.kind == "xpod" or (_grams(args.get("grams")) or 0) > 0
+
+
 class CoffeeLab:
     """One install's Coffee Lab."""
 
@@ -294,6 +306,9 @@ class CoffeeLab:
         self._state: dict[str, Any] = {}
         # Entities subscribe to this; anything that changes what they show calls it.
         self.on_change = on_change
+        # Told when the manual dose or brewer is set: kept here, not in the
+        # record, so nothing has to be read again.
+        self.on_manual_set: Callable[[], None] = lambda: None
         # The saved recipe of a name, from the integration's library: what the
         # question compares a brew's version against.
         self.recipe_lookup: Callable[[str], dict[str, Any] | None] = lambda name: None
@@ -316,8 +331,14 @@ class CoffeeLab:
         self.on_question: Callable[[dict[str, Any]], None] = lambda question: None
         # One brew at a time: two deliveries of one completion, handled
         # together, would both pass the duplicate check while the first waits
-        # on the store, and subtract twice.
+        # on the store, and subtract twice. A bag's own changes take it too:
+        # an amount weighed between a count's read and its write would be lost.
         self._counting = asyncio.Lock()
+        # Counts and changes of a bag under way or waiting their turn.
+        self._arriving = 0
+        # Set as this lab is unloaded: a brew is still queued, and left for
+        # the lab that follows to count.
+        self._closed = False
 
     @classmethod
     async def async_create(
@@ -340,7 +361,7 @@ class CoffeeLab:
         self._state = dict(await self._state_storage.async_load() or {})
 
     async def _async_set_state(self, *, quiet: bool = False, **values: Any) -> None:
-        """Keep `values`; `quiet` for bookkeeping no entity reads on a change."""
+        """Keep `values`; `quiet` for what needs no entity to read the record again."""
         chosen = (
             "active_bean_id" in values
             and values["active_bean_id"] != self._state.get("active_bean_id")
@@ -468,14 +489,16 @@ class CoffeeLab:
         return self._state.get("manual_dose_g")
 
     async def async_set_manual_dose(self, grams: float) -> None:
-        await self._async_set_state(manual_dose_g=grams)
+        await self._async_set_state(quiet=True, manual_dose_g=grams)
+        self.on_manual_set()
 
     @property
     def manual_brewer(self) -> str | None:
         return self._state.get("manual_brewer")
 
     async def async_set_manual_brewer(self, brewer: str) -> None:
-        await self._async_set_state(manual_brewer=brewer)
+        await self._async_set_state(quiet=True, manual_brewer=brewer)
+        self.on_manual_set()
 
     # ── How it was ───────────────────────────────────────────────────────
     #
@@ -951,7 +974,7 @@ class CoffeeLab:
         run_id = run_id or f"lab-{uuid.uuid4().hex}"
         # When it happened is fixed now, not when a retry finally writes it.
         args = {**args, "brewed_at": args.get("brewed_at") or dt_util.utcnow().isoformat()}
-        async with self._counting:
+        async with self._turn():
             if self.pending.contains(run_id):
                 result = Consumption("skipped", reason="already_queued")
             else:
@@ -968,7 +991,7 @@ class CoffeeLab:
         """Count what is waiting, oldest first; how many are still waiting."""
         if not len(self.pending):
             return 0
-        async with self._counting:
+        async with self._turn():
             await self._async_drain(None)
         self.on_change()
         return len(self.pending)
@@ -982,6 +1005,8 @@ class CoffeeLab:
         """
         result = Consumption("queued")
         for entry in self.pending.entries:
+            if self._closed:
+                break
             try:
                 if entry["kind"] == "stopped":
                     done = await self._async_stopped(entry["run_id"], **entry["args"])
@@ -1085,10 +1110,13 @@ class CoffeeLab:
             except UnknownBean:
                 taken = None
             if taken is not None:
-                if bag.get("finished"):
+                if bag.get("finished") and taken.status == "finished":
                     await self._async_ask_about_bag(taken)
                 if taken.kind == "coffee" and bag.get("remaining_g") is not None:
-                    await self._async_note_leftover(taken, bag["grams"], bag["remaining_g"], bool(bag.get("finished")))
+                    # As the bag is now: it may have been weighed or finished since.
+                    await self._async_note_leftover(
+                        taken, bag["grams"], taken.remaining_g,
+                        bool(bag.get("finished")) or taken.status not in SELECTABLE)
             self.on_change()
             return Consumption(
                 "counted", bean_id=bag["bean_id"], grams=bag["grams"],
@@ -1223,19 +1251,71 @@ class CoffeeLab:
             detail={"grams": _grams(grams)}, bean_id=bean_id,
         )
 
+    @asynccontextmanager
+    async def _turn(self) -> AsyncIterator[None]:
+        """One count or change of a bag at a time, seen by `async_close`."""
+        self._arriving += 1
+        try:
+            async with self._counting:
+                yield
+        finally:
+            self._arriving -= 1
+
+    async def async_change_bag(self, bean_id: str, **changes: Any) -> Bean:
+        """Change a bag, never in the middle of a brew being taken from it."""
+        async with self._turn():
+            return await self.store.async_update_bean(bean_id, **changes)
+
+    async def async_close(self) -> None:
+        """Count nothing more, once the brew being counted now is written.
+
+        The next lab starts from the same queue, so by the end of this every
+        brew told to this one is either counted or in it, and none is both.
+        """
+        self._closed = True
+        while True:
+            async with self._counting:
+                pass
+            if not self._arriving:
+                return
+            await asyncio.sleep(0)
+
     async def async_start_tracking(
         self, bean_id: str, remaining_g: float | None = None, pods: int | None = None,
+        *, reopen: bool = True,
     ) -> Bean:
         """Count a bag down from an amount someone measured — an xPod box from its pods.
 
         Accounting runs forward from this number and claims nothing about the
-        bag before it.
+        bag before it. A bag a brew has just finished is open again when
+        something was measured in it, unless `reopen` is off.
         """
-        amount = {"pods_left": int(pods)} if pods is not None else {"remaining_g": remaining_g}
-        bean = await self.store.async_update_bean(bean_id, tracked=True, **amount)
-        # Weighed again, the bag's amount is a new fact: the question asked
-        # about the old one goes.
-        await self._async_drop_finish_question(bean_id)
+        amount: dict[str, Any] = {"pods_left": int(pods)} if pods is not None else {"remaining_g": remaining_g}
+        async with self._turn():
+            before = await self.store.async_get_bean(bean_id)
+            # Brews of it still waiting were made before it was weighed.
+            waiting = [e for e in self.pending.entries if _takes_from(e, before)]
+            if waiting and before.status == "unopened":
+                amount["status"] = "open"
+                if not before.opened_on:
+                    amount["opened_on"] = min(_brew_day(e["args"].get("brewed_at")) for e in waiting)
+            elif reopen and before.status == "finished" and (pods or remaining_g or 0) > 0:
+                amount.update(status="open", finished_on="")
+            bean = await self.store.async_update_bean(bean_id, tracked=True, **amount)
+            for entry in waiting:
+                # The amount measured is already without them: only their rows
+                # are left to write.
+                await self.pending.async_update(entry["run_id"], bag={
+                    "bean_id": bean_id, "grams": _grams(entry["args"].get("grams")),
+                    "remaining_g": remaining_g, "opened": False, "finished": False,
+                })
+            # Weighed again, the bag's amount is a new fact: the question asked
+            # about the old one goes.
+            await self._async_drop_finish_question(bean_id)
+            if (bean.status != "finished"
+                    and (self._state.get("bag_question") or {}).get("bean_id") == bean_id):
+                # Asked of a finished bag; this one is not.
+                await self._async_set_state(quiet=True, bag_question=None)
         self.on_change()
         return bean
 
@@ -1254,14 +1334,15 @@ class CoffeeLab:
         return None
 
     async def async_finish(self, bean_id: str) -> Bean:
-        bean = await self.store.async_finish_bag(bean_id, dt_util.now().date().isoformat())
-        for key in ACTIVE_KEYS.values():
-            if self._state.get(key) == bean_id:
-                await self._async_set_state(**{key: None})
-        await self._async_drop_finish_question(bean_id)
-        if self.finish_choice == bean_id:
-            await self._async_set_state(finish_choice=None)
-        await self._async_ask_about_bag(bean)
+        async with self._turn():
+            bean = await self.store.async_finish_bag(bean_id, dt_util.now().date().isoformat())
+            for key in ACTIVE_KEYS.values():
+                if self._state.get(key) == bean_id:
+                    await self._async_set_state(**{key: None})
+            await self._async_drop_finish_question(bean_id)
+            if self.finish_choice == bean_id:
+                await self._async_set_state(finish_choice=None)
+            await self._async_ask_about_bag(bean)
         self.on_change()
         return bean
 

@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from .lab import XBLOOM_BREWER, CoffeeLab
 from .models import Brew
+from .reread import patient
 from .stats import TEA, by_month, by_week, made_coffee, moment
 from ..const import SIGNAL_COFFEE_LAB_HISTORY
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -139,7 +140,8 @@ class ChartFeed:
     async def _run(self, _now: datetime | None) -> None:
         self._pending = None
         try:
-            records = await self.lab.store.async_list_brews()
+            with patient():
+                records = await self.lab.store.async_list_brews()
             now = dt_util.now()
             self.lab.history = {"by_month": by_month(records, now), "by_week": by_week(records, now),
                                 "total": sum(1 for r in records if made_coffee(r))}

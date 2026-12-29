@@ -55,6 +55,9 @@ CONF_CALLBACK_TARGETS = "callback_targets"
 
 # Sent when anything Coffee Lab shows has changed; its entities re-read.
 SIGNAL_COFFEE_LAB_UPDATED = f"{DOMAIN}_coffee_lab_updated"
+# The dose or brewer of a brew made by hand was set. Neither is part of the
+# record, so only their own two entities are told and the store is not read.
+SIGNAL_COFFEE_LAB_MANUAL = f"{DOMAIN}_coffee_lab_manual"
 # Coffee Lab's stock was worked out again (coffee_lab/stock_watch.py); not a
 # Coffee Lab change, so it starts no further look.
 SIGNAL_COFFEE_LAB_STOCK = f"{DOMAIN}_coffee_lab_stock"
