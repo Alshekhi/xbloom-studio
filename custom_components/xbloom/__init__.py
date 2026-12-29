@@ -75,6 +75,7 @@ from .tool_common import (
     check_temperature, first_pour_temperature, refuse, require_machine_control, water_ratio,
 )
 from .coffee_lab.history import ChartFeed
+from .coffee_lab.inventory import kind_of_cup
 from .coffee_lab.services import async_register_lab_services
 from .coordinator import XBloomCoordinator
 from .versions import VersionDesk
@@ -108,6 +109,17 @@ def _describe_errors(errors: dict[str, str]) -> str:
     or REST callers that only surface a single message.
     """
     return "; ".join(f"{field}: {key}" for field, key in sorted(errors.items()))
+
+
+def is_tea(recipe: dict) -> bool:
+    return kind_of_cup(recipe.get("cup_type")) == "tea"
+
+
+def _check_tea_water(recipe: dict) -> None:
+    if is_tea(recipe):
+        from xbloom.ble import recipe_as_sent
+        if recipe_as_sent(recipe) is None:
+            raise refuse("tea_water_not_encodable")
 
 
 def _at_temperature(recipe: dict, temperature: float) -> dict:
@@ -193,7 +205,7 @@ BREW_END_GRACE_S = 120.0
 # and reports the fault a moment later; that fault is the real ending, and a
 # stop decided at once would drop it.
 BREW_STOP_GRACE_S = 10.0
-# The longest a brew's ten minutes is extended for a wait for water. A brew
+# The longest a brew's window is extended for a wait for water. A brew
 # left on the water screen beyond it is reported as a timeout, so it does not
 # hold the machine's brew for good.
 WATER_WAIT_MAX_S = 3600.0
@@ -204,8 +216,7 @@ BREW_ENJOY_WINDOW_S = 600.0
 # the same press: no brew is started again that quickly.
 MACHINE_START_REPEAT_S = 30.0
 
-# A brew heard from this recently is running, not stuck: longer than the wait
-# a recipe can ask for between two pours (59 s), when the machine is quiet.
+# Allow for a quiet interval between pours. Tea also gets its longest steep.
 BREW_HEARD_S = 90.0
 
 # How long a brew already ended is given to report its cup before the next one.
@@ -243,6 +254,21 @@ _STATUS_OVER = (0, 4)
 _STATUS_RUNNING = (3, 12)
 _SCREENS_OVER = (36, 1, 65)
 _SCREENS_RUNNING = (35, 31, 12, 34, 30)
+
+
+def brew_windows_s(recipe: dict) -> tuple[float, float]:
+    """Time to finish and how long a running brew can go quiet between pours."""
+    window, longest = BREW_ENJOY_WINDOW_S, 0
+    if is_tea(recipe):
+        for pour in (recipe.get("pours") or [])[:int(spec.field("pour_count").max)]:
+            pause = pour.get("pause_s")
+            if spec.TEA_POUR_PAUSE_S.contains(pause):
+                window += pause
+                longest = max(longest, pause)
+            volume, flow = pour.get("volume_ml"), pour.get("flow_rate")
+            if spec.field("pour_volume_ml").contains(volume) and spec.field("pour_flow_rate").contains(flow):
+                window += volume / flow
+    return window, BREW_HEARD_S + longest
 
 
 def least_pour_s(recipe: dict) -> float:
@@ -285,7 +311,7 @@ async def _wait_for_enjoy(
     timeout: float = BREW_ENJOY_WINDOW_S,
     water_max: float = WATER_WAIT_MAX_S,
 ) -> bool:
-    """RD_ENJOY within `timeout` (600 s), not counting time the brew waited for water.
+    """RD_ENJOY within `timeout`, not counting time the brew waited for water.
 
     A brew that runs the tank dry waits until it is refilled and the knob
     pressed, however long that takes. `extra_wait_s` reports that waiting
@@ -366,7 +392,7 @@ async def _await_brew_outcome(
             # dashboard, believing a brew is running.
             return "stopped"
         if enjoy in done:
-            # ENJOY (or the 600 s safety net) resolved first.
+            # ENJOY (or the safety net) resolved first.
             if enjoy.result():
                 return "confirmed"
             return LINK_LOST if link_lost is not None and link_lost() else None
@@ -947,9 +973,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     # alone, as the official app does on its second tap.
     brew_session: dict = {
         "task": None, "started_at": 0.0, "client": None, "unsent_stop": None, "stops": 0,
-        # When the brew under way was last heard from, and whether it is
+        # How long the brew is considered active after its last frame, and whether it is
         # paused, by hand or for water: a paused machine sends nothing.
-        "heard_at": None, "paused": False,
+        "heard_until": None, "paused": False,
         # Its BREW_END and its going home; and whether another takes its place.
         "over": None, "superseding": False,
         # A start from here has not gone out yet, and can be called off.
@@ -1007,6 +1033,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if recipe is None:
             return None, recipe_name, None
         saved = recipe
+        tea = is_tea(recipe)
 
         # Per-brew grinder override — does NOT modify the stored recipe.
         # Grinder choice: an explicit use_preground wins; otherwise fall back to
@@ -1018,15 +1045,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             use_preground = (
                 grinder_switch is not None and grinder_switch.state == "off"
             )
-        if use_preground:
+        if use_preground and not tea:
             recipe = {**recipe, "grinder_size_enabled": 2}
             _LOGGER.info("%s: grinder skipped (pre-ground override)", log_label)
 
         # Brew-customizer overrides (one-off; never saved). Rescale the resolved
         # recipe's pours to the requested dose × ratio and override the grind.
-        _ovr_dose = data.get("dose")
-        _ovr_ratio = data.get("ratio")
-        _ovr_grind = data.get("grind_size")
+        # A tea brews as saved: xbloom-py sends it with the grinder off and its
+        # water set per pour, so dose, ratio and grind do not apply.
+        overrides = {} if tea else data
+        _ovr_dose = overrides.get("dose")
+        _ovr_ratio = overrides.get("ratio")
+        _ovr_grind = overrides.get("grind_size")
         # A changed dose must suit the cup; the recipe's own dose is the recipe's to keep.
         if _ovr_dose is not None and float(_ovr_dose) != float(recipe.get("dose_g") or -1):
             check_dose(recipe, _ovr_dose)
@@ -1047,6 +1077,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if data.get("temperature") is not None:
             recipe = _at_temperature(recipe, data["temperature"])
             _LOGGER.info("%s: temperature override %s", log_label, data["temperature"])
+        _check_tea_water(recipe)
         return recipe, recipe_name, saved
 
     async def _prepare_picks(data: dict) -> dict | None:
@@ -1085,8 +1116,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if brew_session["prepared"] == _prepared_key(session, recipe):
             _LOGGER.info("xbloom.prepare_brew: '%s' is already prepared", recipe_name)
             return None
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         try:
             await session.send_prepare(recipe)
         except CommandRefused as err:
@@ -1100,7 +1130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 ),
             ) from err
         brew_session["prepared"] = _prepared_key(session, recipe)
-        entry.runtime_data.brew_grinds = recipe.get("grinder_size_enabled") != 2
+        entry.runtime_data.brew_grinds = (
+            not is_tea(recipe) and recipe.get("grinder_size_enabled") != 2
+        )
         # What the machine's own button would start, for following that brew.
         brew_session["prepared_brew"] = (recipe, recipe_name)
         _LOGGER.info("xbloom.prepare_brew: '%s' prepared, waiting for start", recipe_name)
@@ -1114,14 +1146,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             ),
         }
 
+    def _forget_prepared() -> None:
+        brew_session["prepared"] = None
+        brew_session["prepared_brew"] = None
+        entry.runtime_data.brew_grinds = None
+
     async def _send_quit() -> None:
         """Drop a recipe that was sent but not started (the app's 8017)."""
         from xbloom.ble import packet_quit_recipe
 
         from .ble_entities import held_session
 
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         session = held_session(entry)
         # One still opening holds no recipe to take back.
         if session is not None and session.is_ready:
@@ -1165,7 +1201,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 preparer.unattributed = True
             elif bean_id := call.data.get("bean_id"):
                 await lab.async_select(bean_id)
-        if call.data.get("use_preground") is not None:
+        picked = hass.states.get(PREP_RECIPE)
+        tea = picked is not None and is_tea(picked.attributes)
+        if not tea and call.data.get("use_preground") is not None:
             wanted = "off" if call.data["use_preground"] else "on"
             current = hass.states.get(PREP_USE_GRINDER)
             if current is not None and current.state != wanted:
@@ -1176,7 +1214,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     "switch", f"turn_{wanted}", {"entity_id": PREP_USE_GRINDER}, blocking=True,
                 )
         for key, entity_id in (("dose", PREP_DOSE), ("ratio", PREP_RATIO), ("grind_size", PREP_GRIND)):
-            if call.data.get(key) is not None:
+            if not tea and call.data.get(key) is not None:
                 await hass.services.async_call(
                     "number", "set_value", {"entity_id": entity_id, "value": call.data[key]}, blocking=True,
                 )
@@ -1222,7 +1260,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     ) -> ServiceResponse:
         """Validate + resolve the recipe, then brew in a background task:
         open BLE → send the brew frames → stream notifications → disconnect
-        when RD_ENJOY arrives (or after 10 min as a safety net).
+        when RD_ENJOY arrives (or when the brew window runs out).
 
         Recipe source priority:
           1. share_url   — fetch fresh from share-h5 (no auth, no setup)
@@ -1288,10 +1326,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     elapsed, BREW_DUP_WINDOW_S,
                 )
                 return {"run_id": None, "duplicate": True}
-            heard_at = brew_session["heard_at"]
-            if entry.runtime_data.following_brew and heard_at is not None and (
+            heard_until = brew_session["heard_until"]
+            if entry.runtime_data.following_brew and heard_until is not None and (
                     brew_session["paused"]
-                    or hass.loop.time() - heard_at < BREW_HEARD_S):
+                    or hass.loop.time() < heard_until):
                 # Not stuck: the machine is brewing, or waits on a person to
                 # go on, and this brew would be left unfollowed and uncounted.
                 raise refuse("brew_under_way")
@@ -1400,6 +1438,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             _fire_failed("share_link_unreadable" if _by_link(data) else "recipe_not_found",
                          data.get("recipe_name"))
             return {"run_id": meta["run_id"]}
+        tea = is_tea(recipe)
+        window, quiet_s = brew_windows_s(recipe)
+        if tea:
+            meta["is_tea"] = True
 
         # Set when the machine reports it has stopped brewing. This is the
         # signal that survives when RD_ENJOY does not.
@@ -1420,9 +1462,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         # The brew's start frame times the grind only when the brew grinds:
         # without the grinder it starts the brew alone.
         grind: dict[str, float] = {}
-        grinds = recipe.get("grinder_size_enabled") != 2
+        grinds = not tea and recipe.get("grinder_size_enabled") != 2
 
         def coffee_ground() -> bool:
+            if tea:
+                return False
             if "first_pour" in heard:
                 return True
             if "start" not in grind:
@@ -1458,7 +1502,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             cmd, screen = decoded.get("cmd"), decoded.get("activity")
             if cmd in _BREWING_FRAMES or (
                     cmd == CMD_MACHINE_ACTIVITY and screen in _SCREENS_RUNNING):
-                brew_session["heard_at"] = hass.loop.time()
+                brew_session["heard_until"] = hass.loop.time() + quiet_s
                 if cmd in _PAUSED_FRAMES or screen == ACTIVITY_WATER_SHORTAGE:
                     brew_session["paused"] = True
                 elif cmd in (NOTIFY_MACHINE_RESUMED, NOTIFY_BREW_RESUMED) or (
@@ -1468,7 +1512,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     brew_session["paused"] = False
             elif cmd == CMD_MACHINE_ACTIVITY and screen in _SCREENS_OVER:
                 # Over, whether or not its end was heard.
-                brew_session["heard_at"], brew_session["paused"] = None, False
+                brew_session["heard_until"], brew_session["paused"] = None, False
             fault = spec.FAULTS.get(decoded.get("cmd"))
             if fault and fault[0] in BREW_STOPPING_FAULTS:
                 stopped_by.setdefault("status", fault[0])
@@ -1574,7 +1618,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
             The machine brews on without the link, so the brew is reconnected
             to on a link of its own and followed to its end within the window
-            it already had (BREW_ENJOY_WINDOW_S, plus the time it waited for
+            it already had (including any tea pauses, plus the time it waited for
             water). Found already over — done or home — the coffee was made:
             `presumed`. Connect turned off on purpose lets go: no reconnect.
             Returns the outcome, or None when the window runs out first.
@@ -1586,7 +1630,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
             def left() -> float:
                 water_s = min(_water_wait(), WATER_WAIT_MAX_S)
-                return waiting_since + BREW_ENJOY_WINDOW_S + water_s - hass.loop.time()
+                return waiting_since + window + water_s - hass.loop.time()
 
             entry.runtime_data.brew_reconnecting = True
             brew_session["client"] = None
@@ -1748,7 +1792,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                             "xbloom.start_brew: execute went unanswered, but the brew started",
                         )
                     _LOGGER.info(
-                        "xbloom.start_brew: ✓ frames sent, waiting for RD_ENJOY (≤10min) …"
+                        "xbloom.start_brew: ✓ frames sent, waiting for RD_ENJOY (%.0f s window) …", window
                     )
                     # Only now has the machine taken the brew — every step
                     # accepted, execute included. Fired at dispatch instead,
@@ -1769,7 +1813,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                     outcome = await _await_brew_outcome(
                         ble_client, brew_end_seen, went_home, fault_stopped, stopped_home,
                         extra_wait_s=_water_wait,
-                        clock=hass.loop.time,
+                        clock=hass.loop.time, timeout=window,
                         link_lost=lambda: _link_gone(ble_client),
                     )
                 if outcome == LINK_LOST:
@@ -1908,7 +1952,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 async_dispatcher_send(hass, signal_brew_lifecycle(entry.entry_id), "ended")
                 # Superseded, its picks are the next brew's.
                 if ending["report"] and not brew_session["superseding"]:
-                    hass.async_create_task(preparer.async_brew_ended(ending["used"]))
+                    hass.async_create_task(preparer.async_brew_ended(
+                        ending["used"] and not tea, made_tea=ending["used"] and tea,
+                    ))
 
         # Preempt any still-running (stale/wedged) session now that we're
         # committed to dispatching a new brew. No-op on the normal path.
@@ -1934,7 +1980,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         brew_session["started_at"] = hass.loop.time()
         brew_session["home"] = stopped_home
         brew_session["over"] = (brew_end_seen, went_home)
-        brew_session["heard_at"], brew_session["paused"] = None, False
+        brew_session["heard_until"], brew_session["paused"] = None, False
         _LOGGER.info(
             "xbloom.start_brew: brew '%s' dispatched to background — "
             "service call returning", recipe_name,
@@ -1954,6 +2000,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     # is followed, so it would go unannounced, unrecorded, and out of reach of
     # Pause and Cancel.
     from .ble_entities import (
+        ACTIVITY_HOME_STATES,
         ACTIVITY_RECIPE_READY,
         ACTIVITY_WATER_SHORTAGE,
         CMD_RECIPE_BREW_START,
@@ -1963,6 +2010,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
     )
 
     machine_screen: dict = {"activity": None, "module": False, "followed_at": None}
+
+    def _prepared_on_machine() -> tuple[dict, str] | None:
+        prepared = brew_session["prepared_brew"]
+        session = held_session(entry)
+        if (prepared is not None and session is not None
+                and brew_session["prepared"] == _prepared_key(session, prepared[0])):
+            return prepared
+        return None
 
     @callback
     def _follow_machine_start(decoded: dict) -> None:
@@ -1974,6 +2029,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             if (decoded.get("activity") == ACTIVITY_WATER_SHORTAGE
                     and before == ACTIVITY_RECIPE_READY and not _brew_running()):
                 _refused_for_water()
+            elif (machine_screen["activity"] in ACTIVITY_HOME_STATES
+                  and brew_session["prepared"] is not None and not _brew_running()):
+                _forget_prepared()
+                preparer.async_preparation_lost()
             return
         if cmd != CMD_RECIPE_BREW_START or _brew_running() or machine_screen["module"]:
             return
@@ -1983,13 +2042,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         if followed_at is not None and hass.loop.time() - followed_at < MACHINE_START_REPEAT_S:
             return
         machine_screen["followed_at"] = hass.loop.time()
-        prepared = brew_session["prepared_brew"]
-        session = held_session(entry)
-        if (
-            machine_screen["activity"] == ACTIVITY_RECIPE_READY
-            and prepared is not None and session is not None
-            and brew_session["prepared"] == _prepared_key(session, prepared[0])
-        ):
+        prepared = _prepared_on_machine()
+        if machine_screen["activity"] == ACTIVITY_RECIPE_READY and prepared is not None:
             brew_session["prepared_brew"] = None
             data = {"unattributed": True} if preparer.unattributed else {}
             hass.async_create_task(_start_brew(data, adopted=prepared))
@@ -2011,10 +2065,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             return
         from .water import recipe_water_ml
 
-        prepared = brew_session["prepared_brew"]
+        prepared = _prepared_on_machine()
         data: dict = {"reason": "no_water", "recipe_name": prepared[1] if prepared else None}
         if prepared is not None:
             data["water_needed_ml"] = round(recipe_water_ml(prepared[0]))
+            if is_tea(prepared[0]):
+                data["is_tea"] = True
         hass.bus.async_fire("xbloom_brew_failed", data)
 
     entry.async_on_unload(
@@ -2614,6 +2670,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
                 "xbloom.write_slot: failed to encode slot packet for '%s': %s",
                 recipe_name, err,
             )
+            if is_tea(recipe):
+                with contextlib.suppress(ValueError, TypeError, OverflowError, AttributeError):
+                    _check_tea_water(recipe)
+                raise refuse("recipe_not_prepared", reason=str(err) or type(err).__name__) from err
             return
 
         # While Connect holds the link the write goes over it: a second link
@@ -3059,15 +3119,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
         )
         if recipe is None:
             return {"ok": False, "error": "recipe not found"}
-        # As for a brew: the recipe's own dose is the recipe's to keep.
-        if call.data["dose"] != float(recipe.get("dose_g") or -1):
-            check_dose(recipe, call.data["dose"])
-        scaled = scale_recipe(
-            recipe,
-            dose_g=float(call.data["dose"]),
-            ratio=float(call.data["ratio"]),
-            grind_size=int(call.data["grind_size"]),
-        )
+        tea = is_tea(recipe)
+        if tea:
+            scaled = recipe.copy()
+        else:
+            # As for a brew: the recipe's own dose is the recipe's to keep.
+            if call.data["dose"] != float(recipe.get("dose_g") or -1):
+                check_dose(recipe, call.data["dose"])
+            scaled = scale_recipe(
+                recipe,
+                dose_g=float(call.data["dose"]),
+                ratio=float(call.data["ratio"]),
+                grind_size=int(call.data["grind_size"]),
+            )
         if call.data.get("temperature") is not None:
             scaled = _at_temperature(scaled, call.data["temperature"])
         scaled["name"] = new_name
@@ -3079,7 +3143,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
             _LOGGER.error("xbloom.save_scaled_recipe: %s", err)
             return {"ok": False, "error": str(err)}
         _LOGGER.info("xbloom.save_scaled_recipe: saved '%s'", new_name)
-        return {"ok": True, "name": new_name}
+        return {"ok": True, "name": new_name, **({"is_tea": True} if tea else {})}
 
     async def handle_delete_recipe(call) -> dict:
         name = call.data["name"]
@@ -3356,8 +3420,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: XBloomConfigEntry) -> bo
 
     @callback
     def _link_lost(_event) -> None:
-        brew_session["prepared"] = None
-        entry.runtime_data.brew_grinds = None
+        _forget_prepared()
         preparer.async_link_lost()
 
     for phase in ("stopped", "auto_stopped", "failed"):

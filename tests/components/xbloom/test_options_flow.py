@@ -415,6 +415,59 @@ async def test_edit_recipe_pre_fills_pours_and_save_uses_replace():
     assert [p["pattern"] for p in replaced["pours"]] == [3, 3, 3]
 
 
+@pytest.mark.parametrize("ratio, volumes, dose, first, expected", [
+    ("1:34", [85, 85], 5, 85, 34),
+    ("1:34", [85, 85], 4, 85, 42.5),
+    ("1:7", [85, 85], 3, 85, 56.7),
+    ("1:7", [100, 70], 4, 100, 42.5),
+    ("1:7", [100, 70], 4, 110, 45),
+    ("1:34", [85, 85], 5, 110, 39),
+])
+async def test_editing_a_tea_keeps_the_water_set_per_pour(ratio, volumes, dose, first, expected):
+    from xbloom.cloud import recipe_to_cloud_body
+    from .test_tea import _tea, _pour
+
+    tea = _tea(share_url="", water_ratio=34, ratio=ratio, pours=[_pour(v) for v in volumes])
+    flow, coord = _make_flow([tea])
+    await flow.async_step_edit_recipe({"recipe_id": tea["id"]})
+    await flow.async_step_create_recipe({"name": "Renamed", "cup_type": "Tea"})
+    step = await flow.async_step_create_recipe_brew({"dose_g": dose, "pour_count": 2})
+    assert float(step["description_placeholders"]["total_ml"]) == 170
+    assert [p["volume_ml"] for p in flow._draft["pours"]] == volumes
+    inputs = _pours_input(flow._draft["pours"])
+    inputs["pour_0_volume_ml"] = first
+    await flow.async_step_create_recipe_pours(inputs)
+    saved = coord.async_replace_recipe.await_args.args[0]
+    assert saved["name"] == "Renamed" and saved["share_url"] == ""
+    assert saved["dose_g"] == dose and saved["ratio"] == f"1:{expected:g}"
+    assert [p["volume_ml"] for p in saved["pours"]] == [first, volumes[1]]
+    assert [(p["temperature_c"], p["pause_s"]) for p in saved["pours"]] == [(98, 90)] * 2
+    assert recipe_to_cloud_body(saved)["grandWater"] == expected
+
+
+@pytest.mark.parametrize("cup, maximum", [("Tea", 120), ("Omni dripper", 59)])
+async def test_form_pause_limit_follows_the_cup(cup, maximum, monkeypatch):
+    from custom_components.xbloom import config_flow
+
+    select = MagicMock(wraps=config_flow._num_selector)
+    monkeypatch.setattr(config_flow, "_num_selector", select)
+    flow, _ = _make_flow()
+    await flow.async_step_create_recipe({"name": "Test", "cup_type": cup})
+    await flow.async_step_create_recipe_brew({**_VALID_RECIPE_INPUT, "dose_g": 5})
+    assert {call.args[0].max for call in select.call_args_list if call.args[0].unit == "s"} == {maximum}
+
+
+async def test_changing_a_teas_pour_count_shares_out_the_same_water():
+    from .test_tea import _tea, _pour
+
+    tea = _tea(pours=[_pour(100), _pour(70)])
+    flow, _ = _make_flow([tea])
+    await flow.async_step_edit_recipe({"recipe_id": tea["id"]})
+    await flow.async_step_create_recipe_brew({"dose_g": 4, "pour_count": 3})
+    pours = flow._draft["pours"]
+    assert len(pours) == 3 and sum(p["volume_ml"] for p in pours) == pytest.approx(170)
+
+
 # ---------------------------------------------------------------------------
 # Delete flow
 # ---------------------------------------------------------------------------

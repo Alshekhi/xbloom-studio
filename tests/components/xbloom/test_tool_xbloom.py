@@ -214,11 +214,18 @@ async def test_start_brew_ignores_another_brew_s_events():
     assert facts["outcome"] == "pending" and facts["run_id"] == "mine"
 
 
-async def test_start_brew_without_an_answer_is_pending_not_started():
-    hass = FakeHass(responses={"start_brew": {"run_id": "r1"}})
+@pytest.mark.parametrize("outcome", ["pending", "cancelled"])
+async def test_a_start_without_confirmation_reports_no_applied_overrides(outcome):
+    hass = FakeHass(
+        responses={"start_brew": {"run_id": "r1"}},
+        on_call=lambda h, svc: outcome == "cancelled" and svc == "start_brew" and h.fire(
+            "xbloom_brew_stopped", {"run_id": "r1"}
+        ),
+    )
     with patch.object(tool_xbloom, "BREW_CONFIRM_TIMEOUT_S", 0.01):
-        facts = await ACTIONS["start_brew"].run(_machine(hass), {})
-    assert facts["outcome"] == "pending"
+        facts = await ACTIONS["start_brew"].run(_machine(hass), {"dose": 3})
+    assert facts["outcome"] == outcome
+    assert "overrides_this_brew_only" not in facts
 
 
 @pytest.mark.parametrize("reason, key", [
@@ -782,3 +789,50 @@ async def test_an_answer_that_repeats_a_name_shows_it_as_one_line():
     ):
         answer = await ACTIONS[action].run(_machine(hass), args)
         assert raw not in answer.values() and "Kenya Gold" in answer.values(), action
+
+
+@pytest.mark.parametrize("cup, pause", [("Tea", 120), ("Other", 59), ("Other", 60), (None, 90)])
+async def test_tool_checks_pauses_before_the_builder_can_shorten_them(cup, pause):
+    hass = FakeHass(responses={"build_recipe": {"ok": True}})
+    args = {"name": "Test", "cup_type": cup, "pours": [{"pause_s": pause}]}
+    result = await ACTIONS["create_recipe"].run(_machine(hass), args)
+    if cup != "Tea" and pause > 59:
+        assert result == {"saved": False, "errors": {"pours.0.pause_s": "pause_out_of_range"}}
+        assert not hass.calls
+    else:
+        assert json.loads(hass.calls[0][2]["pours_json"]) == args["pours"]
+
+
+@pytest.mark.parametrize("cup", [2, 4])
+async def test_tool_edit_updates_an_imported_teas_ratio(cup):
+    from .test_tea import _tea
+
+    tea = _tea(share_url="", water_ratio=34, cup_type=cup, grinder_size_enabled=1)
+    hass = FakeHass(responses={"list_recipes": {"recipes": [tea]}, "get_recipe": {"recipe": tea}})
+    args = {"name": tea["name"], "cup_type": "Tea", "pours": [{"volume_ml": 100}] * 2}
+    await ACTIONS["edit_recipe"].run(_machine(hass), args)
+    saved = json.loads(hass.calls[-1][2]["recipe_json"])
+    assert saved["ratio"] == "1:40" and saved["share_url"] == ""
+    assert saved["grinder_size_enabled"] == 2
+
+
+async def test_tea_reports_its_pours_and_only_the_temperature_override():
+    recipe = {"cup_type": 4, "dose_g": 5, "water_ratio": 34,
+              "pours": [{"volume_ml": 85, "temperature_c": 90}] * 2}
+    assert tool_xbloom.recipe_summary(recipe)["water_ml"] == 170
+    hass = FakeHass(
+        states={"select.xbloom_recipe_select": ("Tea", recipe),
+                "binary_sensor.xbloom_recipe_ready": "on", "number.xbloom_brew_dose": "3"},
+        responses={"start_brew": {"run_id": "r1"}, "save_scaled_recipe": {"ok": True, "is_tea": True}},
+        on_call=lambda h, svc: svc == "start_brew" and h.fire(
+            "xbloom_brew_started", {"recipe_name": "Tea", "run_id": "r1", "is_tea": True}
+        ),
+    )
+    machine = _machine(hass)
+    args = {"dose": 3, "ratio": 16, "grind_size": 40, "temperature": 90}
+    assert await ACTIONS["prepare_brew"].run(machine, args) == {
+        "state": "ready", "recipe": "Tea", "temperature": 90}
+    started = await ACTIONS["start_brew"].run(machine, args)
+    assert started["overrides_this_brew_only"] == {"temperature": 90}
+    saved = await ACTIONS["save_scaled_recipe"].run(machine, {**args, "new_name": "Copy"})
+    assert saved == {"saved": True, "new_name": "Copy", "temperature": 90}

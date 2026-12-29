@@ -78,15 +78,17 @@ def _reset():
     _Link.enjoy = True
 
 
-async def _brew_through_a_drop():
-    hass = _make_hass()
+async def _brew_through_a_drop(recipe=None, hass=None):
+    hass = hass or _make_hass()
     entry = _Entry()
     with patch("custom_components.xbloom._resolve_ble_device",
                AsyncMock(return_value=MagicMock(address="AA:BB:CC:DD:EE:FF"))), \
          patch("xbloom.ble.XBloomBleClient", _Link), \
          patch("custom_components.xbloom.RECONNECT_PAUSE_S", 0.0):
         handlers = await _setup_and_get_handlers(hass, entry)
-        await handlers["start_brew"](MagicMock(data={}))
+        if recipe:
+            entry.runtime_data.coordinator.data = [recipe]
+        await handlers["start_brew"](MagicMock(data={"recipe_name": recipe["name"]} if recipe else {}))
         await asyncio.wait_for(entry.tasks[0], timeout=2.0)
     return hass, entry
 
@@ -105,6 +107,28 @@ async def test_a_brew_reconnected_mid_pour_completes_as_usual():
     assert _Link.opened[1].disconnected
     assert entry.runtime_data.following_brew is False
     assert entry.runtime_data.brew_reconnecting is False
+
+
+async def test_tea_reconnect_uses_the_time_left_in_the_same_window():
+    from .test_tea import _tea, _pour
+
+    tea = _tea(pours=[dict(_pour(240), flow_rate=3, pause_s=120) for _ in range(9)], pour_count=9)
+    hass = _make_hass()
+    windows = []
+
+    async def wait(link, timeout):
+        windows.append(timeout)
+        if link.first:
+            hass.loop.time = lambda: 1700.0
+            link.link_lost = True
+            return False
+        return True
+
+    with patch.object(_Link, "wait_for_completion", wait):
+        await _brew_through_a_drop(tea, hass)
+    assert windows == [2400, 1700]
+    assert _fired(hass, "xbloom_brew_completed")
+    assert not _fired(hass, "xbloom_brew_timeout")
 
 
 @pytest.mark.parametrize("status", [DONE, HOME])

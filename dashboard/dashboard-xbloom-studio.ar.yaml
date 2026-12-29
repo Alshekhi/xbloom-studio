@@ -1133,6 +1133,13 @@ views:
         action: none
       tap_action:
         action: toggle
+      visibility:
+      - condition: state
+        entity: number.xbloom_studio_brew_ratio
+        state_not: unavailable
+      - condition: state
+        entity: number.xbloom_studio_brew_ratio
+        state_not: unknown
     - type: tile
       entity: select.xbloom_studio_taste
       name:
@@ -1145,6 +1152,12 @@ views:
       - condition: state
         entity: switch.xbloom_studio_use_grinder
         state: 'on'
+      - condition: state
+        entity: number.xbloom_studio_brew_grind_size
+        state_not: unavailable
+      - condition: state
+        entity: number.xbloom_studio_brew_grind_size
+        state_not: unknown
       hide_state: true
       tap_action:
         action: none
@@ -1161,6 +1174,12 @@ views:
       - condition: state
         entity: switch.xbloom_studio_use_grinder
         state: 'on'
+      - condition: state
+        entity: number.xbloom_studio_brew_grind_size
+        state_not: unavailable
+      - condition: state
+        entity: number.xbloom_studio_brew_grind_size
+        state_not: unknown
       tap_action:
         action: none
     - type: tile
@@ -1172,6 +1191,13 @@ views:
       features:
       - type: numeric-input
         style: slider
+      visibility:
+      - condition: state
+        entity: number.xbloom_studio_brew_ratio
+        state_not: unavailable
+      - condition: state
+        entity: number.xbloom_studio_brew_ratio
+        state_not: unknown
       tap_action:
         action: none
     - type: tile
@@ -1204,27 +1230,36 @@ views:
       tap_action:
         action: none
     - type: markdown
-      content: '{% set rdose = state_attr(''select.xbloom_studio_recipe'',''dose_g'') | float(0) %}
+      content: '{% set tea = state_attr(''select.xbloom_studio_recipe'',''cup_type'') | int(0) == 4 %}
 
-        {% set dose = states(''number.xbloom_studio_brew_dose'') | float(rdose) %}
+        {% set rdose = state_attr(''select.xbloom_studio_recipe'',''dose_g'') | float(0) %}
+
+        {% set dose = rdose if tea else states(''number.xbloom_studio_brew_dose'') | float(rdose) %}
 
         {% set ratio = states(''number.xbloom_studio_brew_ratio'') | float(0) %}
 
-        {% set water = dose * ratio %}
+        {% set pours = state_attr(''select.xbloom_studio_recipe'',''pours'') or [] %}
+
+        {% set water = pours | map(attribute=''volume_ml'') | map(''float'') | sum if tea else dose *
+        ratio %}
 
         {% set wu = states(''select.xbloom_studio_weight_unit'') %}
 
+        {% set ingredient = ''الشاي'' if tea else ''القهوة'' %}
+
         ### هذا التحضير
 
-        {% if wu == ''oz'' %}- **القهوة:** {{ (dose * 0.035274) | round(2) }} oz
+        {% if wu == ''oz'' %}- **{{ ingredient }}:** {{ (dose * 0.035274) | round(2) }} oz
 
         - **الماء:** {{ (water * 0.033814) | round(1) }} oz
 
-        {% else %}- **القهوة:** {{ (dose | float) | round(1) | string | replace(''.0'', '''') }} غ
+        {% else %}- **{{ ingredient }}:** {{ (dose | float) | round(1) | string | replace(''.0'', '''')
+        }} غ
 
         - **الماء:** {{ water | round(0) | int }} مل
 
-        {% endif %}- **النسبة:** 1:{{ (ratio | float) | round(1) | string | replace(''.0'', '''') }}'
+        {% endif %}{% if not tea %}- **النسبة:** 1:{{ (ratio | float) | round(1) | string | replace(''.0'',
+        '''') }}{% endif %}'
     - type: tile
       entity: input_boolean.xbloom_show_per_pour
       name: إظهار كل صبة
@@ -1237,19 +1272,21 @@ views:
       - condition: state
         entity: input_boolean.xbloom_show_per_pour
         state: 'on'
-      content: '{% set pours = state_attr(''select.xbloom_studio_recipe'',''pours'') or [] %}
+      content: '{% set tea = state_attr(''select.xbloom_studio_recipe'',''cup_type'') | int(0) == 4 %}
 
         {% set rdose = state_attr(''select.xbloom_studio_recipe'',''dose_g'') | float(0) %}
 
-        {% set dose = states(''number.xbloom_studio_brew_dose'') | float(rdose) %}
+        {% set dose = rdose if tea else states(''number.xbloom_studio_brew_dose'') | float(rdose) %}
 
         {% set ratio = states(''number.xbloom_studio_brew_ratio'') | float(0) %}
+
+        {% set pours = state_attr(''select.xbloom_studio_recipe'',''pours'') or [] %}
 
         {% set ns = namespace(orig=0) %}
 
         {% for p in pours %}{% set ns.orig = ns.orig + (p.volume_ml | float(0)) %}{% endfor %}
 
-        {% set factor = (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}
+        {% set factor = 1 if tea else (dose * ratio / ns.orig) if ns.orig > 0 else 0 %}
 
         {% set temps = state_attr(''number.xbloom_studio_first_pour_temperature'',''pour_temperatures_c'')
         or [] %}

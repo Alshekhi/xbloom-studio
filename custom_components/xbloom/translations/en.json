@@ -105,7 +105,7 @@
       },
       "create_recipe_pours": {
         "title": "Set the pours",
-        "description": "Target: {total_ml} ml ({dose} g × {ratio}). Each pour is pre-filled at {per_pour_ml} ml. Current total: {current_total_ml} ml. The pours must add up to exactly {total_ml} ml, or the recipe is rejected.",
+        "description": "Water in all pours: {total_ml} ml{target}. Coffee pours must add up to the target. For tea, choose each volume independently.",
         "data": {
           "pour_0_volume_ml": "Bloom: volume (ml)",
           "pour_0_temperature_c": "Bloom: temperature (°C)",
@@ -279,7 +279,7 @@
       },
       "create_recipe_brew": {
         "title": "Brew parameters",
-        "description": "Cup type: {cup}. The dose is limited to that cup's range. Ratio is the brew ratio 1:N (5–25, in steps of 0.5).",
+        "description": "Cup type: {cup}. The cup sets the dose range. Choose how many pours to use.",
         "data": {
           "dose_g": "Dose (g)",
           "ratio": "Ratio (1:N)",
@@ -417,13 +417,14 @@
       "volume_total_mismatch": "The pour volumes must add up to dose × ratio (within 1 ml).",
       "temp_out_of_range": "Pour temperature must be whole degrees from 40 to 95, or 20 for RT and 98 for BP.",
       "flow_out_of_range": "Flow rate must be between 3.0 and 3.5 ml/s.",
-      "pause_out_of_range": "Pause must be between 0 and 59 seconds.",
+      "pause_out_of_range": "Pause must be between 0 and 59 seconds for coffee or 0 and 120 seconds for tea.",
       "pattern_invalid": "Pattern must be Centered, Circular, or Spiral.",
       "bypass_volume_required": "Enter a bypass water volume, or turn bypass water off.",
       "bypass_temp_required": "Enter a bypass water temperature, or turn bypass water off.",
       "slot_write_failed": "Couldn't write to the machine slot. Make sure the machine is on and in range, then try again, or choose skip.",
       "dose_out_of_range_for_cup": "That dose is outside the cup's range. The Omni dripper takes 5–18 g, Other takes 5–25 g, xPod is fixed at 15 g, and Tea takes 1–5 g.",
-      "volume_out_of_range": "Each pour volume must be between 0 and 240 ml.",
+      "volume_out_of_range": "Each pour volume must be between 1 and 240 ml.",
+      "tea_water_not_encodable": "The machine can't be sent exactly this much water for a tea. Change the total.",
       "credentials_required": "Enter both your email and password.",
       "cloud_login_failed": "Sign-in failed. Check your xBloom email and password, then try again.",
       "callback_name_invalid": "Use lowercase letters, digits and _.",
@@ -1073,6 +1074,9 @@
     "temperature_out_of_range": {
       "message": "Can't brew at {temperature} °C. Use whole degrees from 40 to 95, or 20 for RT and 98 for BP."
     },
+    "tea_water_not_encodable": {
+      "message": "The machine can't be sent exactly this much water for a tea. Change the total."
+    },
     "machine_not_found": {
       "message": "Home Assistant can't find the xBloom ({name}) over Bluetooth. Make sure it is switched on and in range, then try again."
     },
@@ -1180,6 +1184,9 @@
     },
     "recipe_required": {
       "message": "Name the recipe, or give its id."
+    },
+    "recipe_not_saved": {
+      "message": "The recipe could not be saved: {reason}"
     },
     "recipe_not_prepared": {
       "message": "The recipe could not be sent to the xBloom ({reason})."

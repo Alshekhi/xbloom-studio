@@ -8,10 +8,25 @@ from __future__ import annotations
 
 from typing import Any
 
+from xbloom.recipe_validate import denom_to_ratio_str
+
 from .tool_common import snap_ratio, water_ratio
 
 # How a recipe says its water; both or neither, as `tool_common.water_ratio`.
 _WATER = ("ratio", "water_ratio")
+
+
+def set_tea_water(recipe: dict[str, Any]) -> None:
+    """Imports have share_url even when empty and store the denominator, local teas store ml."""
+    from .water import recipe_water_ml
+
+    dose = recipe.get("dose_g")
+    if not dose:
+        return
+    total = recipe_water_ml(recipe)
+    ratio = round(total / dose, 1)
+    recipe["ratio"] = denom_to_ratio_str(ratio)
+    recipe["water_ratio"] = ratio if "share_url" in recipe else round(total, 1)
 
 
 def edited(stored: dict[str, Any], built: dict[str, Any], *, same_water: bool = False) -> dict[str, Any]:

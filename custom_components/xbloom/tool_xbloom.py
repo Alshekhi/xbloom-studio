@@ -44,6 +44,7 @@ from .community import HUB_LONG, hub_share_url, hub_text, hub_texts
 from .coffee_lab.lab import CoffeeLab
 from .const import DOMAIN
 from .prepare import changes_from_recipe, moved_temperature
+from .recipe_edit import set_tea_water
 from .tool_common import (
     Spec, check_arguments as _check, check_temperature, describe as _describe, fail,
     first_pour_temperature, refuse, snapped_ratio,
@@ -167,14 +168,21 @@ def _pour_facts(pour: dict[str, Any]) -> dict[str, Any]:
 
 def recipe_summary(recipe: dict[str, Any]) -> dict[str, Any]:
     dose = recipe.get("dose_g")
-    ratio = snapped_ratio(recipe)
     pours = recipe.get("pours") or []
+    if kind_of_cup(recipe.get("cup_type")) == "tea":
+        from .water import recipe_water_ml
+
+        water = recipe_water_ml(recipe)
+        ratio = round(water / float(dose), 2) if dose and float(dose) else None
+    else:
+        ratio = snapped_ratio(recipe)
+        water = float(dose) * ratio if dose and ratio else None
     return {
         "id": recipe.get("id"),
         "name": _shown(recipe.get("name")),
         "dose_g": dose,
         "ratio": ratio,
-        "water_ml": round(float(dose) * ratio) if dose and ratio else None,
+        "water_ml": round(water) if water is not None else None,
         "pour_count": recipe.get("pour_count") or len(pours),
         "from_shared_link": bool(recipe.get("shared")),
     }
@@ -494,9 +502,12 @@ async def build_recipe(machine: Machine, args: dict[str, Any], save: bool) -> di
     if args.get("speed") is not None:
         data["grinder_speed_rpm"] = args["speed"]
     if args.get("pours"):
-        data["pours_json"] = json.dumps(
-            [_pour_for_machine(p) for p in args["pours"]], ensure_ascii=False
-        )
+        pours = [_pour_for_machine(p) for p in args["pours"]]
+        if data.get("cup_type") != spec.TEA_CUP_API:
+            for i, pour in enumerate(pours):
+                if pour.get("pause_s", 0) > spec.field("pour_pause_s").max:
+                    return {"saved": False, "errors": {f"pours.{i}.pause_s": "pause_out_of_range"}}
+        data["pours_json"] = json.dumps(pours, ensure_ascii=False)
     response = await machine.ask("build_recipe", data)
     if refused := _validation(response):
         return refused
@@ -536,6 +547,8 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         updated["grind_size"] = updated["grinder_size"] = args["grind_size"]
     if args.get("speed") is not None:
         updated["grinder_speed_rpm"] = updated["rpm"] = args["speed"]
+    if args.get("cup_type") is not None:
+        updated["cup_type"] = _cup_api(args["cup_type"])
     if args.get("pours"):
         # A supplied pour replaces only the fields it names.
         existing = list(updated.get("pours") or [])
@@ -545,8 +558,13 @@ async def edit_recipe(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         ]
         updated["pours"] = merged
         updated["pour_count"] = len(merged)
-    if args.get("cup_type") is not None:
-        updated["cup_type"] = _cup_api(args["cup_type"])
+    if updated.get("cup_type") == spec.TEA_CUP_API:
+        updated["grinder_size_enabled"] = _OFF
+        if recipe.get("cup_type") != spec.TEA_CUP_API or (
+            [p.get("volume_ml") for p in updated.get("pours") or []]
+            != [p.get("volume_ml") for p in recipe.get("pours") or []]
+        ):
+            set_tea_water(updated)
     updated.update(_bypass_fields(args))
     if args.get("new_name"):
         updated["name"] = args["new_name"]
@@ -605,6 +623,8 @@ async def save_scaled_recipe(machine: Machine, args: dict[str, Any]) -> dict[str
     response = await machine.ask("save_scaled_recipe", data)
     if refused := _validation(response):
         return refused
+    if response.get("is_tea"):
+        data = {k: v for k, v in data.items() if k not in ("dose", "ratio", "grind_size")}
     return _names_shown(
         {"saved": True, **data, "new_name": response.get("name") or data["new_name"]})
 
@@ -663,20 +683,21 @@ def _preparation(machine: Machine) -> dict[str, Any]:
     ready = machine.state("binary_sensor", "xbloom_recipe_ready") == "on"
     attrs = machine.attributes("binary_sensor", "xbloom_recipe_ready")
     facts: dict[str, Any] = {"recipe": _shown(recipe)}
-    for key, unique_id in _PICKED:
-        value = machine.state("number", unique_id)
-        if value is not None:
-            facts[key] = int(float(value)) if key == "grind_size" else float(value)
     saved = machine.attributes("select", "xbloom_recipe_select")
+    if kind_of_cup(saved.get("cup_type")) != "tea":
+        facts["use_grinder"] = machine.state("switch", "xbloom_use_grinder") != "off"
+        for key, unique_id in _PICKED:
+            value = machine.state("number", unique_id)
+            if value is not None:
+                facts[key] = int(float(value)) if key == "grind_size" else float(value)
     temperature = _picked_temperature(machine)
     if temperature is None:
         temperature = first_pour_temperature(saved.get("pours"))
     if temperature is not None:
         facts["temperature"] = temperature
-    facts["use_grinder"] = machine.state("switch", "xbloom_use_grinder") != "off"
     # What this brew changes from the saved recipe, so the assistant can say so.
     changed = changes_from_recipe(
-        saved, facts.get("dose"), facts.get("ratio"), facts.get("grind_size"), facts["use_grinder"],
+        saved, facts.get("dose"), facts.get("ratio"), facts.get("grind_size"), facts.get("use_grinder"),
         temperature,
     )
     if changed:
@@ -818,7 +839,9 @@ async def start_brew(machine: Machine, args: dict[str, Any]) -> dict[str, Any]:
         "recipe": _shown((event.data.get("recipe_name") if event is not None else None)
                          or data.get("recipe_name")),
     }
-    if overrides:
+    if event is not None and event.data.get("is_tea"):
+        overrides = {k: v for k, v in overrides.items() if k == "temperature"}
+    if overrides and facts["outcome"] == "started":
         facts["overrides_this_brew_only"] = overrides
     if bag is not None:
         facts["bag"] = _shown(bag.name)
@@ -1118,7 +1141,7 @@ ACTIONS: dict[str, Spec] = {
         lambda m, a: build_recipe(m, a, True),
         "build and save a recipe (dose, ratio, grind_size, speed, cup_type, "
         "pour_count, pours, bypass_*). Temperature and pattern go on each pour. "
-        "Pour volumes are moved to total dose x ratio; `adjustments` says what "
+        "Tea keeps its pours. Coffee pours are scaled to dose x ratio; `adjustments` says what "
         "moved. A recipe the machine cannot run comes back as `errors`",
         ("name",),
     ),
@@ -1155,7 +1178,7 @@ ACTIONS: dict[str, Spec] = {
     "save_scaled_recipe": Spec(
         save_scaled_recipe,
         "a rescaled copy under a new name; name picks the source, else the "
-        "selected recipe. temperature is optional",
+        "selected recipe. temperature is optional. Only temperature changes a tea",
         ("new_name", "dose", "ratio", "grind_size"),
     ),
     "write_to_slot": Spec(
@@ -1170,7 +1193,7 @@ ACTIONS: dict[str, Spec] = {
         start_brew,
         "start a brew: a recipe by name, or the chosen one if none, or a "
         "share_url/share_id. dose/ratio/grind_size/temperature apply to this brew only; "
-        "use_preground skips the grinder. The machine is made ready first when "
+        "use_preground skips the grinder. Only temperature changes a tea. The machine is made ready first when "
         "it is not already. Waits for the machine to take the brew: outcome "
         "`started`, `cancelled` if someone cancelled it first, or `pending` if it has not answered yet — then read "
         "brew_status",
@@ -1180,7 +1203,7 @@ ACTIONS: dict[str, Spec] = {
         "choose a recipe by name, or keep the chosen one, with dose/ratio/"
         "grind_size/temperature/use_preground, and make the machine ready without brewing. "
         "Before calling it, confirm the recipe with the person and ask whether to "
-        "change the dose, ratio, grind or temperature, unless they already said. "
+        "change the dose, ratio, grind or temperature (only temperature for tea), unless they already said. "
         "Takes several seconds and answers once it is ready, with the recipe, "
         "settings, what differs from the saved recipe, and the bag, or says why "
         "not. To adjust before starting, call it again with just the new "
@@ -1286,9 +1309,9 @@ POUR_FIELDS: dict[str, tuple[Any, str]] = {
     "pattern": (vol.In(list(spec.PATTERN_NAMES)), "How the water is poured."),
     "pause_s": (
         vol.All(vol.Coerce(int), vol.Range(
-            min=int(spec.field("pour_pause_s").min), max=int(spec.field("pour_pause_s").max),
+            min=int(spec.TEA_POUR_PAUSE_S.min), max=int(spec.TEA_POUR_PAUSE_S.max),
         )),
-        "Seconds to wait after this pour, a whole number.",
+        "Whole seconds after this pour, 0 to 59 for coffee or 0 to 120 for tea.",
     ),
     "agitate_before": (bool, "Vibrate the dripper before this pour."),
     "agitate_after": (bool, "Vibrate the dripper after this pour."),

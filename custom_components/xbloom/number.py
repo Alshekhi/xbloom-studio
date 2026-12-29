@@ -427,7 +427,10 @@ class _XBloomRecipeOverrideNumber(_XBloomNumberBase):
             # The library changing also writes the picker, with its options;
             # what was set by hand stays unless the recipe itself changed.
             if picked_recipe_changed(event):
-                self._seed_from_recipe()
+                if self.available:
+                    self._seed_from_recipe()
+                else:
+                    self.async_write_ha_state()
 
         self.async_on_remove(
             async_track_state_change_event(
@@ -467,6 +470,10 @@ class XBloomBrewGrindNumber(_XBloomRecipeOverrideNumber):
             and (grinder is None or grinder.state != "off")
         )
 
+    @property
+    def available(self) -> bool:
+        return kind_of_cup(self._recipe_value("cup_type")) != "tea"
+
     @callback
     def _seed_from_recipe(self) -> None:
         raw = self._recipe_value(self._recipe_attr)
@@ -505,6 +512,10 @@ class XBloomBrewRatioNumber(_XBloomRecipeOverrideNumber):
     _attr_icon = "mdi:scale-balance"
     _default_value = 16.0
 
+    @property
+    def available(self) -> bool:
+        return kind_of_cup(self._recipe_value("cup_type")) != "tea"
+
     @callback
     def _seed_from_recipe(self) -> None:
         recipe = self.hass.states.get(_RECIPE_SELECT)
@@ -516,7 +527,7 @@ class XBloomBrewRatioNumber(_XBloomRecipeOverrideNumber):
 
 
 class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):
-    """Dose (g) — clamped to the recipe's cup dose window; hidden for xPod."""
+    """Dose (g) — clamped to the recipe's cup dose window; hidden for xPod and tea."""
 
     _attr_translation_key = "brew_dose"
     _attr_unique_id = "xbloom_brew_dose"
@@ -525,8 +536,6 @@ class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):
     _attr_icon = "mdi:coffee"
     _default_value = 18.0
     _recipe_attr = "dose_g"
-
-    _XPOD_CUP = 1  # fixed 15 g — no point showing a slider
 
     def _cup_range(self):
         ct = self._recipe_value("cup_type")
@@ -547,13 +556,7 @@ class XBloomBrewDoseNumber(_XBloomRecipeOverrideNumber):
 
     @property
     def available(self) -> bool:
-        ct = self._recipe_value("cup_type")
-        if ct is None:
-            return True
-        try:
-            return int(ct) != self._XPOD_CUP
-        except (TypeError, ValueError):
-            return True
+        return kind_of_cup(self._recipe_value("cup_type")) == "coffee"
 
 
 class XBloomFirstPourTemperatureNumber(_XBloomRecipeOverrideNumber):

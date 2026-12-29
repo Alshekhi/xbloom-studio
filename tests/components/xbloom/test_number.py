@@ -413,3 +413,9 @@ def test_first_pour_temperature_without_a_recipe():
     entity = _make(XBloomFirstPourTemperatureNumber)
     entity._seed_from_recipe()
     assert entity.extra_state_attributes == {"pour_temperatures_c": []}
+
+
+@pytest.mark.parametrize("cls", [XBloomBrewDoseNumber, XBloomBrewRatioNumber, XBloomBrewGrindNumber])
+def test_coffee_sliders_are_unavailable_for_tea(cls):
+    assert not _make(cls, recipe_attrs={"cup_type": 4}).available
+    assert _make(cls, recipe_attrs={"cup_type": 3}).available

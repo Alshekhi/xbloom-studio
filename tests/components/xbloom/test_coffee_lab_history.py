@@ -8,9 +8,9 @@ ZONE = timezone(timedelta(hours=5))
 BY_KEY = {s.key: s for s in SERIES}
 
 
-def _brew(at, brewer="xBloom Studio", dose=15.0, water=240.0, review=None):
+def _brew(at, brewer="xBloom Studio", dose=15.0, water=240.0, review=None, dripper=None):
     return Brew(id=at, brewed_at=at, recorded_at=at, dose_g=dose,
-                brewer=brewer, water_ml=water, review=review)
+                brewer=brewer, water_ml=water, review=review, dripper=dripper)
 
 
 def _at(hour, day=26):
@@ -38,6 +38,13 @@ def test_a_brew_stopped_after_grinding_used_coffee_but_made_none():
     assert hourly([stopped], BY_KEY["brews_xbloom"], ZONE) == []
     assert hourly([stopped], BY_KEY["coffee_used"], ZONE) == [(_at(8), 15.0)]
     assert hourly([stopped], BY_KEY["water_brewed"], ZONE) == []
+
+
+def test_a_tea_is_a_brew_but_its_grams_are_not_coffee():
+    tea = _brew("2026-09-26T08:10:00+05:00", dose=5.0, water=300.0, dripper="Tea")
+    assert hourly([tea], BY_KEY["brews_xbloom"], ZONE) == [(_at(8), 1.0)]
+    assert hourly([tea], BY_KEY["coffee_used"], ZONE) == []
+    assert hourly([tea], BY_KEY["water_brewed"], ZONE) == [(_at(8), 300.0)]
 
 
 def test_a_utc_time_lands_in_the_local_hour():
